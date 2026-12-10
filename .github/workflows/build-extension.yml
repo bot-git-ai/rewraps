@@ -90,8 +90,12 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -q
+          # The aarch64 target's C library is only a Recommends of its gcc
+          # package, and the resolver would otherwise satisfy "libc-dev" with
+          # the host's own, leaving the ARM link without Scrt1.o. Name it.
           sudo apt-get install -yq --no-install-recommends \
-            musl-tools gcc-mingw-w64-x86-64 gcc-aarch64-linux-gnu
+            musl-tools gcc-mingw-w64-x86-64 \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-gnu x86_64-pc-windows-gnu
           mkdir cli-release
           cargo build --release -p rewrap-cli --target x86_64-unknown-linux-musl
