@@ -262,6 +262,13 @@ fn delimited(
     let cont_prefix = bodies
         .iter()
         .skip(1)
+        // A decoration-only line contributes its prefix *trimmed*, which reads
+        // as ` *` with no space; a wrap that resumes under it would write the
+        // star glued to the next word (`*wrapped`), and on the next pass the
+        // glued star is content, not decoration -- so every pass adds one.
+        // Only a line that carries text names the prefix the text is written
+        // with, so a blank line is not a witness here.
+        .filter(|line| !line.text.is_empty())
         .map(|line| line.prefix.clone())
         // An indentation-only prefix is meaningful -- the body is indented under
         // the marker -- so only a truly empty one is skipped.
@@ -709,6 +716,33 @@ mod tests {
         } else {
             edit.lines
         }
+    }
+
+    #[test]
+    fn a_blank_decoration_line_never_names_the_continuation_prefix() {
+        // A ` *` line with no text must not seed the prefix used for wrapped
+        // text: its prefix is the trimmed ` *`, and a wrap that resumes under
+        // it writes `*word` -- which the next pass reads as content, adding a
+        // star per pass forever. The prefix a continuation carries is the one
+        // a line with text was written with, and the result is a fixed point.
+        let input = ["/*", " *", " * words to be wrapped over lines here", " */"];
+        let once = wrap("c", "x.c", &input);
+        assert_eq!(
+            once,
+            vec![
+                "/*",
+                " *",
+                " * words to be wrapped over",
+                " * lines here",
+                " */"
+            ]
+        );
+        let twice = wrap(
+            "c",
+            "x.c",
+            &once.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        assert_eq!(twice, once);
     }
 
     #[test]

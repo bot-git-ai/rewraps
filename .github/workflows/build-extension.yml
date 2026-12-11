@@ -50,6 +50,16 @@ jobs:
 
       - run: make check
 
+      # A few extra seeds beyond `make check`'s: the properties hold for any
+      # input, so every new seed is new coverage, and minutes of fuzzing are
+      # cheap on a runner.
+      - name: Extended fuzz campaign
+        run: |
+          cargo build --release -p rewrap-cli
+          for seed in $(date +%s) $(date +%s)-7 $RANDOM; do
+            python3 scripts/fuzz.py --seconds 30 --seed "$seed" --quiet
+          done
+
       # The extension and the CLI carry one release number between them, so a
       # version drift would put a v0.9.0 extension next to a v0.8.0 CLI in the
       # same release and nobody could say which one the tag names. CI refuses

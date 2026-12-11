@@ -39,3 +39,21 @@ column = 20
 #define ALPHA beta_gamma_delta_epsilon
 -- output
 #define ALPHA beta_gamma_delta_epsilon
+[case]
+name = a blank decorated line does not steal the continuation prefix
+language = c
+column = 20
+-- input
+/*
+ *
+ * words to be wrapped over lines here
+ *
+ */
+-- output
+/*
+ *
+ * words to be
+ * wrapped over
+ * lines here
+ *
+ */

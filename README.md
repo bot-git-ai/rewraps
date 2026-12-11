@@ -143,17 +143,25 @@ rewraps --list-languages
 ## Development
 
 ```sh
-make check   # fmt, clippy, cargo test, wasm build, npm test
-make vsix    # build the extension package
+make check   # fmt, clippy, cargo test, a fuzz pass, wasm build, npm test
+make fuzz    # a longer seeded fuzz campaign; SEED=<n> reproduces a failure
 ```
 
-### Checking the engine against a real corpus
+### Checking the engine against generated input
 
-`scripts/invariants.py` sweeps a large corpus of wrapping samples through the CLI
-and checks the four properties that are never a matter of taste: it does not
-crash, no word is lost or invented, wrapping twice is wrapping once, and no line
-is over the column unless it holds one unbreakable word. `scripts/oracle.py`
-additionally scores the line breaks against the same corpus.
+`scripts/fuzz.py` drives the release CLI over seeded generated input —
+paragraphs, Markdown, comment files, block comments, docstrings, CJK, tabs and
+a set of adversarial shapes — and checks the properties that are never a matter
+of taste: it does not crash, nothing is written to stderr, the token sequence
+survives, wrapping reaches a fixed point without cycling, and no line is over
+the column unless it holds one unbreakable run. A failure names its seed;
+`--seed <n>` re-runs that campaign exactly. The in-process side of the same
+properties lives in `crates/rewrap-core/tests/properties.rs`, so `cargo test`
+covers it too.
+
+`scripts/invariants.py` sweeps Rewrap's published spec samples through the CLI
+with the same properties. `scripts/oracle.py` additionally scores the line
+breaks against that corpus.
 
 The corpus is Rewrap's published specification, cloned at run time into a
 temporary directory — none of it is stored here:

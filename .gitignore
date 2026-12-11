@@ -6,3 +6,4 @@
 /node_modules
 *.vsix
 /src/pkg
+__pycache__/
