@@ -72,10 +72,10 @@ jobs:
       # The CLI ships beside the extension: the same engine, built from the
       # same commit, for wrapping without an editor. Linux x86_64 is a static
       # musl binary, so it runs on any glibc — or with none at all; Linux
-      # aarch64 covers arm boards, arm servers and arm containers; Windows is
-      # mingw-w64. All three cross-compile from one Ubuntu runner. There is no
-      # macOS target on purpose: Apple targets only build on a macOS runner,
-      # which is another job, not another cross-compile from here.
+      # aarch64 covers arm boards, arm servers and arm containers. Both
+      # cross-compile from one Ubuntu runner. There is no macOS target on
+      # purpose: Apple targets only build on a macOS runner, which is another
+      # job, not another cross-compile from here.
       - name: Build the CLI binaries
         env:
           VERSION: ${{ steps.get_version.outputs.version }}
@@ -83,10 +83,9 @@ jobs:
           # set, falls back to the host compiler — it never derives a cross
           # prefix from the triple. Each target therefore names its own
           # driver: the musl wrapper for the static Linux build, the ARM
-          # cross-gcc for aarch64, the mingw wrapper for Windows.
+          # cross-gcc for aarch64.
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
         run: |
           set -euo pipefail
           sudo apt-get update -q
@@ -94,9 +93,8 @@ jobs:
           # package, and the resolver would otherwise satisfy "libc-dev" with
           # the host's own, leaving the ARM link without Scrt1.o. Name it.
           sudo apt-get install -yq --no-install-recommends \
-            musl-tools gcc-mingw-w64-x86-64 \
-            gcc-aarch64-linux-gnu libc6-dev-arm64-cross
-          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-gnu x86_64-pc-windows-gnu
+            musl-tools gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-gnu
           mkdir cli-release
           cargo build --release -p rewrap-cli --target x86_64-unknown-linux-musl
           cp target/x86_64-unknown-linux-musl/release/rewraps \
@@ -104,9 +102,6 @@ jobs:
           cargo build --release -p rewrap-cli --target aarch64-unknown-linux-gnu
           cp target/aarch64-unknown-linux-gnu/release/rewraps \
             "cli-release/rewraps-${VERSION}-aarch64-linux"
-          cargo build --release -p rewrap-cli --target x86_64-pc-windows-gnu
-          cp target/x86_64-pc-windows-gnu/release/rewraps.exe \
-            "cli-release/rewraps-${VERSION}-x86_64-windows.exe"
 
       # Run through the packaged binary, not the debug build: the properties
       # exercised here are the ones the tool already guarantees, and the point
@@ -139,16 +134,15 @@ jobs:
           [ "$rc" -eq 1 ]
           "$bin" -c 40 -l rust < "$temp/comment.rs" | awk 'NF && $0 !~ /^\/\// {bad=1} END {exit bad}'
 
-      # A Linux runner cannot execute a Windows or arm binary, and pulling in
-      # wine or qemu to fake it would test the emulator more than the release.
-      # What it can do is refuse the failure a broken cross-link actually
-      # produces: an empty, truncated or wrong-architecture file sitting in
-      # the release. The native binary is exercised for real in the next step.
+      # A Linux runner cannot execute an arm binary, and pulling in qemu to
+      # fake it would test the emulator more than the release. What it can do
+      # is refuse the failure a broken cross-link actually produces: an empty,
+      # truncated or wrong-architecture file sitting in the release. The
+      # x86_64 binary is exercised for real in the previous step.
       - name: Check the cross-built CLI binaries
         run: |
           set -euo pipefail
           ls -l cli-release/
-          file cli-release/rewraps-*-x86_64-windows.exe | grep -q 'PE32+ executable.*x86-64'
           file cli-release/rewraps-*-aarch64-linux | grep -q 'ARM aarch64'
 
       - name: Upload to GitHub Releases
