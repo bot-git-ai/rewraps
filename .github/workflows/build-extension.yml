@@ -56,7 +56,7 @@ jobs:
       - name: Extended fuzz campaign
         run: |
           cargo build --release -p rewrap-cli
-          for seed in $(date +%s) $(date +%s)-7 $RANDOM; do
+          for seed in "$(date +%s)" "$(( $(date +%s) % 100000 ))" "$RANDOM"; do
             python3 scripts/fuzz.py --seconds 30 --seed "$seed" --quiet
           done
 
