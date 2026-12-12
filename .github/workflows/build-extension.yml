@@ -83,9 +83,8 @@ jobs:
       # same commit, for wrapping without an editor. Linux x86_64 is a static
       # musl binary, so it runs on any glibc — or with none at all; Linux
       # aarch64 covers arm boards, arm servers and arm containers. Both
-      # cross-compile from one Ubuntu runner. There is no macOS target on
-      # purpose: Apple targets only build on a macOS runner, which is another
-      # job, not another cross-compile from here.
+      # cross-compile from one Ubuntu runner. The macOS binaries come from
+      # their own job below: Apple targets only build on a macOS runner.
       - name: Build the CLI binaries
         env:
           VERSION: ${{ steps.get_version.outputs.version }}
@@ -113,42 +112,15 @@ jobs:
           cp target/aarch64-unknown-linux-gnu/release/rewraps \
             "cli-release/rewraps-${VERSION}-aarch64-linux"
 
-      # Run through the packaged binary, not the debug build: the properties
-      # exercised here are the ones the tool already guarantees, and the point
-      # is to catch what only breaks after the cross build — a language table
-      # that did not survive, a wrap that no longer converges, a --check that
-      # disagrees with the wrap it just described.
+      # Run through the packaged binary, not the debug build; the battery is
+      # shared with the macOS job, which runs it on its own arm64 build.
       - name: Smoke-test the Linux CLI
-        run: |
-          set -euo pipefail
-          bin=$(printf '%s\n' cli-release/rewraps-*-x86_64-linux)
-          if [ ! -x "$bin" ]; then
-            echo "the linux binary is missing: $bin"
-            exit 1
-          fi
-          temp="$RUNNER_TEMP/cli-smoke"
-          mkdir "$temp"
-          # The language list goes through a file rather than a pipe: the CLI
-          # dies on a broken pipe, and grep -q closes one the moment it has
-          # its match, which would make this a race between two schedulers.
-          # Matched without case because the list carries display names.
-          "$bin" --list-languages > "$temp/languages.txt"
-          grep -qix rust "$temp/languages.txt"
-          printf 'this line runs far past the column and must come back reflowed\n' > "$temp/plain.txt"
-          printf '// the comment form is the point: a wrap keeps the marker\n' > "$temp/comment.rs"
-          "$bin" -c 24 < "$temp/plain.txt" > "$temp/plain.wrapped"
-          "$bin" -c 24 < "$temp/plain.wrapped" > "$temp/plain.twice"
-          cmp "$temp/plain.wrapped" "$temp/plain.twice"
-          "$bin" -c 24 --check "$temp/plain.wrapped"
-          rc=0; "$bin" -c 24 --check "$temp/plain.txt" > /dev/null || rc=$?
-          [ "$rc" -eq 1 ]
-          "$bin" -c 40 -l rust < "$temp/comment.rs" | awk 'NF && $0 !~ /^\/\// {bad=1} END {exit bad}'
+        run: scripts/smoke.sh "cli-release/rewraps-${{ steps.get_version.outputs.version }}-x86_64-linux"
 
       # A Linux runner cannot execute an arm binary, and pulling in qemu to
       # fake it would test the emulator more than the release. What it can do
       # is refuse the failure a broken cross-link actually produces: an empty,
-      # truncated or wrong-architecture file sitting in the release. The
-      # x86_64 binary is exercised for real in the previous step.
+      # truncated or wrong-architecture file sitting in the release.
       - name: Check the cross-built CLI binaries
         run: |
           set -euo pipefail
@@ -163,6 +135,67 @@ jobs:
           files: |
             *.vsix
             cli-release/*
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          draft: false
+          prerelease: false
+
+  # Apple targets only build on a macOS runner, so this is a separate job
+  # rather than another cross-compile from the Linux one. The arm64 build is
+  # native on the runner and goes through the full smoke battery; the Intel
+  # build is a cross-compile the same SDK carries, checked by architecture.
+  macos:
+    runs-on: macos-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Get the release version
+        id: get_version
+        run: |
+          set -euo pipefail
+          ext_version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
+          cli_version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$ext_version" != "$cli_version" ]; then
+            echo "package.json ($ext_version) and Cargo.toml ($cli_version) disagree"
+            exit 1
+          fi
+          echo "version=$ext_version" >> "$GITHUB_OUTPUT"
+
+      - name: Build the macOS CLI binaries
+        run: |
+          set -euo pipefail
+          mkdir cli-release
+          cargo build --release -p rewrap-cli --target aarch64-apple-darwin
+          cp target/aarch64-apple-darwin/release/rewraps \
+            "cli-release/rewraps-${{ steps.get_version.outputs.version }}-aarch64-macos"
+          cargo build --release -p rewrap-cli --target x86_64-apple-darwin
+          cp target/x86_64-apple-darwin/release/rewraps \
+            "cli-release/rewraps-${{ steps.get_version.outputs.version }}-x86_64-macos"
+
+      # The arm64 binary is native here and runs the same battery as the Linux
+      # release. The Intel one is a cross-build, so like the Linux job's arm
+      # binary it is checked by architecture only — no Rosetta Theatre.
+      - name: Smoke-test the macOS CLI
+        run: |
+          set -euo pipefail
+          scripts/smoke.sh "cli-release/rewraps-${{ steps.get_version.outputs.version }}-aarch64-macos"
+          file cli-release/rewraps-*-x86_64-macos | grep -q 'x86_64'
+
+      - name: Upload to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.get_version.outputs.version }}
+          name: Release v${{ steps.get_version.outputs.version }}
+          files: cli-release/*
           fail_on_unmatched_files: true
           overwrite_files: false
           draft: false
