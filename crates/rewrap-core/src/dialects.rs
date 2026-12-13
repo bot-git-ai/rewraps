@@ -144,7 +144,7 @@ fn comment_text_opt(settings: &Settings, lines: &[Line], indent_is_code: bool) -
             let line = &lines[i];
             let leading_here = line.text.len() - line.text.trim_start().len();
             cont_indent = cont_indent.max(leading_here);
-            para.push(line.text.trim());
+            para.push(&line.text);
             i += 1;
         }
         para.cont = format!("{prefix}{}", " ".repeat(cont_indent));

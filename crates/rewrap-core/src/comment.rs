@@ -133,7 +133,14 @@ fn line_run(
             Some(rest) => (true, rest),
             None => (false, after),
         };
-        let body = body.trim_end();
+        // A Markdown hard break -- two trailing spaces -- is content, not
+        // sloppiness: it keeps the line break it was written with. The trim
+        // that keeps a comment free of stray whitespace must not eat it.
+        let body = if body.ends_with("  ") {
+            body
+        } else {
+            body.trim_end()
+        };
         // The marker is emitted without its own trailing space (`rem ` in batch
         // files), and exactly one separator goes back: the marker's own space if
         // it had one, or the one that was between it and the text. A marker
@@ -227,6 +234,13 @@ fn delimited(
         let segment = &text[from.min(segment_end)..segment_end];
         let body = strip_decoration(segment, comment.decorate);
         let blank = body.trim().is_empty();
+        // A trailing hard break (two spaces) is content: it keeps the line
+        // break it was written with. Everything else is trimmed.
+        let body = if body.ends_with("  ") {
+            body
+        } else {
+            body.trim_end().to_string()
+        };
         // The line that holds only the closing marker contributes no text; a
         // body line that happens to be empty still keeps its marker.
         if !(blank && closed) {

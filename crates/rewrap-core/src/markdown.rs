@@ -155,7 +155,7 @@ fn paragraph(settings: &Settings, lines: &[Line], start: usize) -> (Vec<Chunk>, 
             // deriving it from the first would emit `/*` again.
             cont_override = Some(line.prefix.clone());
         }
-        para.push(line_rest.trim());
+        para.push(line_rest);
         i += 1;
     }
 

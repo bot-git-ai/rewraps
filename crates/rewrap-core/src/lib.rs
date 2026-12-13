@@ -83,7 +83,13 @@ impl Para {
     }
 
     fn push(&mut self, text: &str) {
-        let hard_break = text.ends_with("  ");
+        // A hard break is two or more spaces at the *end of the source line*,
+        // so it has to be read before any trimming. Every caller passes the
+        // raw line text and trims here, which is what keeps the second and
+        // later breaks of a paragraph alive: a trim at the call site erases
+        // the marker before this check could see it. The break is
+        // canonicalised to exactly two spaces on output, whatever was written.
+        let hard_break = text.trim_end().len() + 2 <= text.len();
         self.parts.push(Part {
             text: text.trim().to_string(),
             hard_break,
@@ -123,6 +129,32 @@ impl Settings {
     fn effective_column(&self) -> usize {
         usize::try_from(self.column).unwrap_or(0)
     }
+}
+
+/// The length of `text` in UTF-16 code units -- the columns an editor counts.
+///
+/// Positions cross the engine's boundary in UTF-16 units, because that is what
+/// every editor reports; inside, positions are counted in characters and
+/// offsets in bytes, which is what string slicing needs. The two helpers below
+/// are the only place the units meet.
+pub(crate) fn utf16_len(text: &str) -> usize {
+    text.chars().map(char::len_utf16).sum()
+}
+
+/// The character index of the UTF-16 column `units` into `text`, clamped.
+///
+/// A column that lands in the middle of a surrogate pair (or past the end)
+/// rounds down to the character that carries it, which is where an editor
+/// rendering that column would put the cursor too.
+pub(crate) fn chars_at_utf16(text: &str, units: usize) -> usize {
+    let mut seen = 0usize;
+    for (index, c) in text.chars().enumerate() {
+        if seen + c.len_utf16() > units {
+            return index;
+        }
+        seen += c.len_utf16();
+    }
+    text.chars().count()
 }
 
 /// Turn chunks into output lines.
@@ -306,16 +338,21 @@ fn line_run(lines: &[&str], at: usize, indent: &str, marker: &str) -> (usize, us
             .is_some_and(|rest| rest.starts_with(marker))
     };
     // A line with no marker that is not indented past the marker's own level
-    // continues the paragraph above it.
-    let continues =
+    // continues the paragraph above it -- but only looked at *upward*. The
+    // shape is what a wrap leaves behind: every line a wrap writes carries the
+    // marker, so the only markerless line in a wrapped block is its last. A
+    // markerless line *below* is just as likely to be the code that follows
+    // the comment, which a downward run-on match used to swallow into the
+    // paragraph and rewrite.
+    let continues_up =
         |line: &str| starts(line) || (!line.trim().is_empty() && !line.starts_with(' '));
 
     let mut first = at;
-    while first > 0 && continues(lines[first - 1]) {
+    while first > 0 && continues_up(lines[first - 1]) {
         first -= 1;
     }
     let mut last = at;
-    while last + 1 < lines.len() && continues(lines[last + 1]) {
+    while last + 1 < lines.len() && starts(lines[last + 1]) {
         last += 1;
     }
     // Never swallow code above: a run may not start on a line that is not part
@@ -434,7 +471,9 @@ fn edit_for(
 /// A wrap can add or remove lines, so a position is kept by preserving the
 /// offset from the start of the wrapped region and clamping it to the new
 /// length. Losing the cursor to the end of the document after formatting is the
-/// single most irritating thing a formatter can do.
+/// single most irritating thing a formatter can do. Every selection passed in
+/// is inside the region by construction -- [`region`] unions them -- so the
+/// clamp covers all of them.
 fn map_selections(
     selections: &[Selection],
     start: usize,
@@ -493,10 +532,15 @@ pub fn maybe_auto_wrap(
     if at.line >= lines.len() {
         return Edit::empty();
     }
+    // The editor reported `at.character` in UTF-16 units; everything from here
+    // on is counted in characters, so the column is converted once, at the
+    // boundary. A column that lands inside a surrogate pair rounds down to the
+    // character carrying it -- where the editor would put the cursor too.
+    let line_chars = lines[at.line].chars().count();
     let typed_end = if newline {
-        at.character
+        chars_at_utf16(lines[at.line], at.character)
     } else {
-        at.character + inserted.chars().count()
+        chars_at_utf16(lines[at.line], at.character + crate::utf16_len(inserted)).min(line_chars)
     };
     let head: String = lines[at.line].chars().take(typed_end).collect();
     if settings.width(0, &head) <= column {
@@ -526,13 +570,19 @@ pub fn maybe_auto_wrap(
     let mut seen = 0usize;
     for (index, line) in lines.iter().enumerate().take(at.line + 1).skip(start) {
         let from = offset(line);
-        let to = if index == at.line {
-            typed_end.min(line.len())
+        // `typed_end` counts characters; `from` counts bytes. Both bounds are
+        // taken through char boundaries so a multi-byte character before the
+        // cursor cannot split the slice.
+        let to_chars = if index == at.line {
+            typed_end
         } else {
-            line.len()
+            line.chars().count()
         };
-        seen += line[from.min(to)..to]
+        let from_chars = line[..from.min(line.len())].chars().count();
+        seen += line
             .chars()
+            .skip(from_chars)
+            .take(to_chars.saturating_sub(from_chars))
             .filter(|c| !c.is_whitespace())
             .count();
     }
@@ -544,7 +594,7 @@ pub fn maybe_auto_wrap(
         },
         active: Position {
             line: end - 1,
-            character: lines[end - 1].chars().count(),
+            character: crate::utf16_len(lines[end - 1]),
         },
     };
     let mut edit = rewrap(file, settings, &[selection], lines);
@@ -559,9 +609,14 @@ pub fn maybe_auto_wrap(
     // not that the line is the last of the region: a docstring's region ends at
     // its closing quotes, one line below the text being typed.
     let typed_line = lines[at.line];
+    let trimmed = typed_line.trim_end().chars().count();
     let typed_at_end = !newline
-        && typed_end >= typed_line.trim_end().chars().count()
-        && typed_line[..typed_end.min(typed_line.len())].ends_with(' ');
+        && typed_end >= trimmed
+        && typed_line
+            .chars()
+            .take(typed_end.min(typed_line.chars().count()))
+            .collect::<String>()
+            .ends_with(' ');
     // The space goes on the last line of *text*: for a docstring that is the line
     // above its closing quotes, not the quotes themselves. For a block comment
     // that closed on the typed line it is that line, and there the space would be
@@ -593,7 +648,7 @@ pub fn maybe_auto_wrap(
     } else if let Some(index) = space_at {
         Position {
             line: start + index,
-            character: edit.lines[index].chars().count(),
+            character: crate::utf16_len(&edit.lines[index]),
         }
     } else {
         let found = find_text_position(language, &edit.lines, start, seen);
@@ -642,6 +697,11 @@ fn single_line_auto_wrap(
     };
 
     let column = settings.effective_column();
+    // `content_start`/`content_end` are byte offsets into `line`; the cursor
+    // `fill_tracked` wants is a character count. Taking the difference through
+    // `chars().count()` keeps the two units apart -- a docstring's line starts
+    // with indentation plus quotes, so the byte and character counts differ as
+    // soon as anything non-ASCII is in the text.
     let cursor = typed_end.saturating_sub(line[..parts.content_start].chars().count());
     let (mut out, position) = settings.fill_tracked(
         &line[parts.content_start..parts.content_end],
@@ -653,7 +713,7 @@ fn single_line_auto_wrap(
     // The space that triggered the wrap is kept when it was typed at the end of
     // the text: dropping it welds the next keystroke onto the last word.
     let keep_space = !newline
-        && typed_end >= parts.content_end
+        && typed_end >= line[..parts.content_end].chars().count()
         && parts.suffix.is_empty()
         && line[..parts.content_end].ends_with(' ');
     if keep_space {
@@ -672,7 +732,7 @@ fn single_line_auto_wrap(
     let position = if keep_space {
         Position {
             line: at.line + out.len().saturating_sub(1),
-            character: out.last().map_or(0, |line| line.chars().count()),
+            character: out.last().map_or(0, |line| crate::utf16_len(line)),
         }
     } else {
         cursor_after(&out, at.line, position, newline, inserted)
@@ -704,20 +764,23 @@ fn find_text_position(
             Some(language) if !language.is_document() => comment::content_offset(language, line),
             _ => line.len() - line.trim_start().len(),
         };
+        let mut units = 0usize;
         for (at, character) in line.char_indices() {
-            if at < from || character.is_whitespace() {
-                continue;
+            if at >= from && !character.is_whitespace() {
+                seen += 1;
+                if seen == wanted {
+                    // The column the editor expects: UTF-16 units from the
+                    // start of the line, just past the character it follows.
+                    return (start + index, units + character.len_utf16());
+                }
             }
-            seen += 1;
-            if seen == wanted {
-                return (start + index, at + character.len_utf8());
-            }
+            units += character.len_utf16();
         }
     }
     let last = out.len().saturating_sub(1);
     (
         start + last,
-        out.get(last).map_or(0, |line| line.chars().count()),
+        out.get(last).map_or(0, |line| crate::utf16_len(line)),
     )
 }
 

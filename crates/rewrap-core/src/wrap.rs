@@ -213,7 +213,8 @@ impl crate::Settings {
 ///
 /// Prefixes are skipped, not counted: a comment marker repeated on every line is
 /// not text the cursor can be "inside", and counting it would put the cursor in
-/// the marker of the last line rather than after the last word.
+/// the marker of the last line rather than after the last word. The column
+/// returned is in UTF-16 units -- what an editor puts in a Position.
 fn locate(lines: &[String], first: &str, cont: &str, wanted: usize) -> (usize, usize) {
     let prefix_chars = |index: usize| {
         let prefix = if index == 0 { first } else { cont };
@@ -228,19 +229,20 @@ fn locate(lines: &[String], first: &str, cont: &str, wanted: usize) -> (usize, u
     let mut seen = 0usize;
     for (index, line) in lines.iter().enumerate() {
         let skip = prefix_chars(index);
-        for (at, character) in line.chars().enumerate().skip(skip) {
-            if character.is_whitespace() {
-                continue;
+        let mut units = 0usize;
+        for (at, character) in line.chars().enumerate() {
+            if at >= skip && !character.is_whitespace() {
+                seen += 1;
+                if seen == wanted {
+                    return (index, units + character.len_utf16());
+                }
             }
-            seen += 1;
-            if seen == wanted {
-                return (index, at + 1);
-            }
+            units += character.len_utf16();
         }
     }
     // Past the end: the last line, after its last character.
     let last = lines.len().saturating_sub(1);
-    let column = lines.get(last).map_or(0, |line| line.chars().count());
+    let column = lines.get(last).map_or(0, |line| crate::utf16_len(line));
     (last, column)
 }
 
