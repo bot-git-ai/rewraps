@@ -28,23 +28,28 @@ function loadEngine (context: vscode.ExtensionContext): void {
   initSync({module: bytes})
 }
 
-/** The column to wrap at, or undefined when nothing usable is configured.
+/** The column to wrap at, resolved the way Rewrap resolves it.
  *
- * The ruler list is read per document, so a language-specific `editor.rulers`
- * wins over the global one without this code knowing that languages exist. Only
- * the first ruler is used: a column is a property of the file, and cycling
- * through several would make the same command produce different results on
- * consecutive invocations.
+ * `rewraps.wrappingColumn` wins, then the first ruler, then VS Code's
+ * `editor.wordWrapColumn`, then 80. The ruler list is read per document, so a
+ * language-specific `editor.rulers` wins over the global one without this code
+ * knowing that languages exist. Only the first ruler is used: a column is a
+ * property of the file, and cycling through several would make the same
+ * command produce different results on consecutive invocations.
  */
-function columnFor (document: vscode.TextDocument): number | undefined {
+function columnFor (document: vscode.TextDocument): number {
   const config = vscode.workspace.getConfiguration('', document)
+  const setting = config.get<number | undefined>('rewraps.wrappingColumn', undefined)
+  if (typeof setting === 'number' && Number.isInteger(setting)) return setting
   const rulers = config.get<unknown[]>('editor.rulers', [])
   for (const ruler of rulers) {
     const column = typeof ruler === 'number' ? ruler
       : (ruler as {column?: number}).column
     if (typeof column === 'number' && column > 0) return column
   }
-  return undefined
+  const wordWrapColumn = config.get<number | undefined>('editor.wordWrapColumn', undefined)
+  if (typeof wordWrapColumn === 'number' && wordWrapColumn > 0) return wordWrapColumn
+  return 80
 }
 
 function coreLines (document: vscode.TextDocument): string[] {
@@ -120,29 +125,27 @@ function apply (document: vscode.TextDocument, edit: Edit): vscode.TextEdit[] {
   return [vscode.TextEdit.replace(range, edit.lines.join('\n'))]
 }
 
-/** Ask for a column, remembering the answer for this language.
+/** Ask for a column, the way Rewrap's "Wrap at Column..." asks.
  *
- * Only ever reached from an explicit command. Auto-wrap never prompts: a dialog
- * opening itself while someone types would be worse than not wrapping.
+ * A blank answer means unwrap: the text is joined into paragraphs with no
+ * hard breaks. Escape cancels and nothing happens. Auto-wrap never prompts --
+ * a dialog opening itself while someone types would be worse than not
+ * wrapping.
  */
-async function askColumn (context: vscode.ExtensionContext, document: vscode.TextDocument)
-  : Promise<number | undefined>
+async function askColumn (): Promise<number | undefined>
 {
-  const key = `column:${document.languageId}`
-  const remembered = context.workspaceState.get<number>(key)
   const entered = await vscode.window.showInputBox({
-    prompt: 'Wrap at which column?',
-    value: remembered ? String(remembered) : '',
+    prompt: 'Wrap at which column? Leave blank to unwrap.',
     placeHolder: '80',
     validateInput: (value) => {
+      if (value.trim() === '') return undefined
       const parsed = Number(value)
-      return Number.isInteger(parsed) && parsed > 0 ? undefined : 'Enter a whole number above 0'
+      return Number.isInteger(parsed) && parsed > 0 ? undefined : 'Enter a whole number above 0, or nothing to unwrap'
     },
   })
   if (entered === undefined) return undefined
-  const column = Number(entered)
-  await context.workspaceState.update(key, column)
-  return column
+  if (entered.trim() === '') return 0
+  return Number(entered)
 }
 
 /** The wrap command.
@@ -158,18 +161,18 @@ function wrapCommand (context: vscode.ExtensionContext, alwaysAsk = false) {
     if (!editor) return
     loadEngine(context)
     const document = editor.document
-    const configured = alwaysAsk ? undefined : columnFor(document)
-    const column = configured ?? await askColumn(context, document)
+    const column = alwaysAsk ? await askColumn() : columnFor(document)
     if (column === undefined) {
       // Dismissed: do nothing, and say so rather than wrapping at a column the
       // user did not choose.
-      vscode.window.setStatusBarMessage('Rewraps: no column chosen, nothing wrapped', 4000)
+      vscode.window.setStatusBarMessage('Rewraps: nothing done', 4000)
       return
     }
     const version = document.version
     const edit = rewrap(
       document.languageId, document.uri.fsPath, column,
       Number(editor.options.tabSize) || 4,
+      vscode.workspace.getConfiguration('', document).get('rewraps.wholeComment', true),
       coreLines(document), selectionArray(editor.selections)) as unknown as Edit
     await applyAtomically(editor, edit, version)
   }
@@ -244,11 +247,9 @@ export function activate (context: vscode.ExtensionContext): void {
       const change = event.contentChanges[0]
       if (change.rangeLength > 0) return
       loadEngine(context)
-      // No ruler means no column, and auto-wrap does nothing: a prompt cannot
-      // appear while someone is typing, and guessing a column is worse than
-      // leaving the line alone. An explicit wrap asks instead.
+      // A column of 0 (an unwrap configuration) never auto-wraps.
       const column = columnFor(event.document)
-      if (column === undefined) return
+      if (column <= 0) return
       const version = event.document.version
       const edit = maybe_auto_wrap(
         event.document.languageId, event.document.uri.fsPath, column,

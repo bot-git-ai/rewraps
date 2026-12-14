@@ -13,7 +13,7 @@ const engine = await import(join(pkg, 'rewrap_wasm.js'))
 engine.initSync({module: readFileSync(join(pkg, 'rewrap_wasm_bg.wasm'))})
 
 const lines = ['// alpha beta gamma delta epsilon zeta eta', 'fn main() {}']
-const edit = engine.rewrap('rust', 'x.rs', 30, 4, lines, [])
+const edit = engine.rewrap('rust', 'x.rs', 30, 4, true, lines, [])
 if (edit.isEmpty) throw new Error('expected an edit, got none')
 const got = Array.from(edit.lines)
 const want = ['// alpha beta gamma delta', '// epsilon zeta eta', 'fn main() {}']
@@ -26,7 +26,7 @@ if (!languages.includes('Rust') || !languages.includes('OCaml')) {
   throw new Error(`language table looks wrong: ${languages.join(', ')}`)
 }
 
-const again = engine.rewrap('rust', 'x.rs', 30, 4, got, [])
+const again = engine.rewrap('rust', 'x.rs', 30, 4, true, got, [])
 if (!again.isEmpty) throw new Error('wrapping twice changed the text again')
 
 console.log(`wasm round trip ok (${languages.length} languages)`)

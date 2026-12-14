@@ -184,65 +184,305 @@ fn resolve(file: &File) -> Option<&'static Language> {
     Language::for_file(&file.language, &file.path)
 }
 
+/// The line ranges to wrap, in Rewrap's terms.
+///
+/// * No selections means the whole document -- what a formatter wants.
+/// * An empty selection (a cursor) selects the whole paragraph it is in: it
+///   becomes the *empty* range `(line, line-1)`, which claims any block that
+///   overlaps it but stays empty itself.
+/// * A selection ending at column 0 does not include that line, which is how
+///   an editor reports "selected to the end of the previous line".
+/// * Where ranges overlap, the emptier wins on the shared line: an empty
+///   selection in a paragraph wraps the whole paragraph even if a second
+///   selection only covered part of it.
+fn selection_ranges(selections: &[Selection], count: usize) -> Vec<(usize, usize)> {
+    if selections.is_empty() {
+        return vec![(0, usize::MAX)];
+    }
+    let mut raw: Vec<(usize, usize)> = selections
+        .iter()
+        .map(|s| {
+            let (top, bottom) = (
+                s.anchor.line.min(s.active.line),
+                s.anchor.line.max(s.active.line),
+            );
+            let empty = top == bottom && s.anchor.character == s.active.character;
+            if empty {
+                (top, top.saturating_sub(1))
+            } else if s.active.line > s.anchor.line && s.active.character == 0 {
+                (s.anchor.line, s.active.line.saturating_sub(1))
+            } else if s.anchor.line > s.active.line && s.anchor.character == 0 {
+                (s.active.line, s.anchor.line.saturating_sub(1))
+            } else {
+                (top, bottom)
+            }
+        })
+        .collect();
+    raw.sort_by_key(|&(start, end)| (start, end));
+    // Merge/normalize in order. Two empties on the same line keep the last;
+    // an empty beats a non-empty that touches its line.
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in raw {
+        match out.last_mut() {
+            Some((last_start, last_end)) if start <= *last_end + 1 => {
+                if start >= *last_start && *last_end < start {
+                    // Empty range at the top of a non-empty one: empty wins,
+                    // the non-empty starts below it.
+                    if *last_start == *last_end + 1 && end >= *last_start {
+                        *last_start = start;
+                        *last_end = (*last_end).max(end);
+                        continue;
+                    }
+                }
+                if end < *last_start {
+                    // Empty range at the bottom of a non-empty one.
+                    if start == end + 1 && *last_start <= start {
+                        *last_end = end;
+                        continue;
+                    }
+                }
+                *last_start = (*last_start).min(start);
+                *last_end = (*last_end).max(end);
+            }
+            _ => out.push((start, end)),
+        }
+    }
+    let _ = count;
+    out
+}
+
 /// Wrap `lines` as the file's language, honouring `selections`.
 ///
-/// Selections decide *what* is wrapped: an empty selection list means the whole
-/// document, which is what a formatter wants; a selection means only those
-/// lines, which is what "wrap this comment" wants.
+/// Each selection is honoured on its own, in Rewrap's way: a cursor wraps the
+/// block it is in (whole comment, or with `whole_comment` off only the
+/// paragraph under the cursor); a selection wraps exactly the selected lines;
+/// code is never wrapped even when it is all a selection covers. The edits
+/// are computed per selection over the original text and merged, so one
+/// selection's output can never be re-read as another's input.
 #[must_use]
 pub fn rewrap(file: &File, settings: &Settings, selections: &[Selection], lines: &[&str]) -> Edit {
     let column = settings.effective_column();
-    let (start, end) = region(selections, lines.len());
-    if start >= end {
-        return Edit::empty();
+    let ranges = selection_ranges(selections, lines.len());
+    let mut pieces: Vec<(usize, usize, Vec<String>)> = Vec::new();
+    for &(start, end) in &ranges {
+        let piece = if end == usize::MAX {
+            // No selections: the whole document.
+            wrap_region(file, settings, lines, 0, lines.len(), column)
+        } else if start > end {
+            // A cursor: wrap the block it is in.
+            let (block_start, block_end) = cursor_block(file, settings, lines, start);
+            wrap_region(file, settings, lines, block_start, block_end, column)
+        } else {
+            wrap_selected_lines(file, settings, lines, start, end, column)
+        };
+        if let Some((piece_start, piece_end, out)) = piece {
+            if out != lines[piece_start..piece_end.min(lines.len())] {
+                pieces.push((piece_start, piece_end, out));
+            }
+        }
     }
-    // A cursor is a request to wrap the thing at the cursor, not the one line
-    // under it. Reflowing a single line out of a three-line comment produces
-    // the worst possible result -- one long line above two short ones -- so the
-    // region grows to the enclosing comment or paragraph first.
-    let (start, end) = if start + 1 == end {
-        expand(file, lines, start)
-    } else {
-        // A selection inside a block comment or a docstring starts on a line
-        // with no marker of its own, so on its own it is indistinguishable from
-        // code and would be left alone. Grow it to the comment that contains it;
-        // a selection of complete comment lines is already wrap-able and is left
-        // exactly as chosen.
-        widen_inside_comment(file, lines, start, end)
-    };
-    let region_lines = &lines[start..end];
+    edit_from_pieces(pieces, lines, selections)
+}
+
+/// Wrap a half-open line range as one region, or `None` when the range is empty.
+fn wrap_region(
+    file: &File,
+    settings: &Settings,
+    lines: &[&str],
+    start: usize,
+    end: usize,
+    column: usize,
+) -> Option<(usize, usize, Vec<String>)> {
+    if start >= end || start >= lines.len() {
+        return None;
+    }
+    let region_lines = &lines[start..end.min(lines.len())];
     let chunks = match resolve(file) {
         Some(language) => process_language(language, settings, region_lines),
         None => markdown::parse(settings, &plain(region_lines)),
     };
     let out = render_chunks(&chunks, settings, column);
-    edit_for(&out, region_lines, start, end, settings, selections)
+    Some((start, end, out))
+}
+
+/// Wrap exactly the selected lines, as Rewrap does.
+///
+/// A selection is never widened. Lines that begin a comment are parsed as the
+/// comment they begin, bounded by the selection; lines inside a block comment
+/// or a docstring are wrapped as the *body* lines they are, with the
+/// container's own markers re-emitted around them: the lines above and below
+/// the selection are copied, the selected bodies are joined and re-flowed
+/// under the prefix the container is written with. A code line is left alone.
+fn wrap_selected_lines(
+    file: &File,
+    settings: &Settings,
+    lines: &[&str],
+    start: usize,
+    end: usize,
+    column: usize,
+) -> Option<(usize, usize, Vec<String>)> {
+    let Some(language) = resolve(file) else {
+        return wrap_region(file, settings, lines, start, end.saturating_add(1), column);
+    };
+    if language.is_document() {
+        return wrap_region(file, settings, lines, start, end.saturating_add(1), column);
+    }
+    let first_line = lines[start];
+    if comment::opener(language, first_line).is_some() {
+        // The selection opens the comment -- including a docstring's quotes:
+        // the selected lines *are* the comment, bounded by the selection. A
+        // line comment run is complete under its own markers; a delimited
+        // comment runs to the end of the selection, and the lines after it
+        // are copied.
+        return wrap_region(file, settings, lines, start, end.saturating_add(1), column);
+    }
+    // Inside a container (a block comment, a docstring)? Rewrap splits the
+    // container at the selection and wraps only the selected slice of its
+    // body. The observable result equals wrapping the whole container and
+    // trimming the edit to the lines that actually changed -- the same trim
+    // Rewrap applies to every edit -- because the container's own markers and
+    // any untouched paragraph reproduce themselves byte for byte.
+    if let Some((container_first, container_last)) = comment_block(language, lines, start) {
+        if end <= container_last {
+            let (piece_first, piece_end, out) = wrap_region(
+                file,
+                settings,
+                lines,
+                container_first,
+                container_last + 1,
+                column,
+            )?;
+            // Trim unchanged lines from both ends, then clip to the selection.
+            let mut head = piece_first;
+            let mut tail = piece_end;
+            while head < tail && head < start && out[head - piece_first] == lines[head] {
+                head += 1;
+            }
+            while tail > head && tail - 1 > end && out[tail - 1 - piece_first] == lines[tail - 1] {
+                tail -= 1;
+            }
+            if head == tail {
+                return None;
+            }
+            // The tail trim drops input lines the render reproduced exactly;
+            // the replacement keeps everything else the render made, grown or
+            // not.
+            let kept = out.len() - (piece_end - tail);
+            return Some((head, tail, out[head - piece_first..kept].to_vec()));
+        }
+        // The selection spills out of the comment; wrap the selection as a
+        // region rather than inventing a boundary.
+        return wrap_region(file, settings, lines, start, end.saturating_add(1), column);
+    }
+    // The selection starts on a line of code but may hold a comment below it
+    // (a cursor's expansion in a docstring includes the code line above, for
+    // instance). Wrap the whole selection as a region: the parser copies code
+    // lines verbatim and wraps the comment.
+    for line in &lines[start..=end.min(lines.len().saturating_sub(1))] {
+        if comment::opener(language, line).is_some() {
+            return wrap_region(file, settings, lines, start, end.saturating_add(1), column);
+        }
+    }
+    // Nothing wrap-able in the selection: a line of code gets nothing.
+    None
+}
+
+/// The block a cursor wraps.
+///
+/// In a comment, the whole comment (or, with `whole_comment` off, only the
+/// paragraph of it the cursor is in). In a document, the paragraph. Code
+/// gets nothing: wrapping code is not a thing this tool does.
+fn cursor_block(file: &File, settings: &Settings, lines: &[&str], at: usize) -> (usize, usize) {
+    let line = lines[at];
+    if line.trim().is_empty() {
+        return (at, at + 1);
+    }
+    if let Some(language) = resolve(file) {
+        if !language.is_document() {
+            if let Some((first, last)) = comment_block(language, lines, at) {
+                if settings.whole_comment {
+                    return (first, last + 1);
+                }
+                // Only the paragraph, inside the comment's own body. The
+                // comment is re-parsed so the markers keep their shape; the
+                // paragraph is found on marker-stripped lines.
+                let stripped: Vec<String> = (first..=last)
+                    .map(|i| {
+                        let line = lines[i];
+                        let from = comment::content_offset(language, line);
+                        line[from..].to_string()
+                    })
+                    .collect();
+                let refs: Vec<&str> = stripped.iter().map(String::as_str).collect();
+                let (ps, pe) = paragraph(&refs, at - first);
+                return (first + ps, first + pe);
+            }
+            // Not inside a comment: nothing to do to a line of code.
+            return (at, at + 1);
+        }
+    }
+    paragraph(lines, at)
+}
+
+/// Merge per-selection replacements over untouched lines into one edit.
+///
+/// Pieces must not overlap -- [`selection_ranges`] guarantees it -- and each
+/// is an in-place replacement of `start..end` by its own output. Lines no
+/// piece touched are copied through, which is the property a formatter owes
+/// the rest of the file.
+fn edit_from_pieces(
+    mut pieces: Vec<(usize, usize, Vec<String>)>,
+    lines: &[&str],
+    selections: &[Selection],
+) -> Edit {
+    if pieces.is_empty() {
+        return Edit::empty();
+    }
+    pieces.sort_by_key(|&(start, _, _)| start);
+    let mut out: Vec<String> = Vec::new();
+    let mut cursor = 0usize;
+    let mut first = usize::MAX;
+    let mut last = 0usize;
+    for (start, end, replacement) in pieces.iter() {
+        // Between pieces the original lines are inside the replaced range and
+        // ride along. Before the first piece there is no replaced range: the
+        // edit starts at the first piece.
+        if !out.is_empty() || first != usize::MAX {
+            out.extend(lines[cursor..*start].iter().map(|l| (*l).to_string()));
+        }
+        out.extend(replacement.iter().cloned());
+        first = first.min(*start);
+        last = last.max(*start + replacement.len());
+        cursor = *end;
+    }
+    let _ = last;
+    let mut edit = Edit::replace(first.min(lines.len().saturating_sub(1)), cursor.max(1), out);
+    // Selections ride through the trim the caller applies, so they are mapped
+    // the same way as before: clamped into the edited region.
+    let len = edit.lines.len();
+    let last_line = len.saturating_sub(1);
+    edit.selections = Some(
+        selections
+            .iter()
+            .map(|selection| {
+                let map = |position: Position| Position {
+                    line: edit.start_line
+                        + (position.line.saturating_sub(edit.start_line)).min(last_line),
+                    character: position.character,
+                };
+                Selection {
+                    anchor: map(selection.anchor),
+                    active: map(selection.active),
+                }
+            })
+            .collect(),
+    );
+    edit
 }
 
 /// Lines that carry no prefix.
 fn plain(lines: &[&str]) -> Vec<Line> {
     lines.iter().map(|line| Line::new("", *line)).collect()
-}
-
-/// Grow a selection that begins inside a comment to that comment's boundaries.
-///
-/// Only when the first selected line does not itself begin a comment: a
-/// selection of complete `//` lines, or one that starts at a `/*` or `"""`, is
-/// already something the parser can read, and widening it would wrap lines the
-/// user did not select.
-fn widen_inside_comment(file: &File, lines: &[&str], start: usize, end: usize) -> (usize, usize) {
-    let Some(language) = resolve(file) else {
-        return (start, end);
-    };
-    if language.is_document() || comment::opener_of(language, lines[start]).is_some() {
-        return (start, end);
-    }
-    match comment_block(language, lines, start) {
-        // The block must actually contain the selection; a line outside any
-        // comment stays where it is.
-        Some((first, last)) if first <= start && end - 1 <= last => (first, last + 1),
-        _ => (start, end),
-    }
 }
 
 /// Grow a single-line region to the block that line belongs to.
@@ -416,84 +656,6 @@ fn paragraph(lines: &[&str], at: usize) -> (usize, usize) {
         last += 1;
     }
     (first, last + 1)
-}
-
-/// The half-open line range an operation covers.
-fn region(selections: &[Selection], count: usize) -> (usize, usize) {
-    if count == 0 {
-        return (0, 0);
-    }
-    let mut start = usize::MAX;
-    let mut end = 0;
-    for selection in selections {
-        let (a, b) = (selection.anchor.line, selection.active.line);
-        start = start.min(a.min(b));
-        // A selection whose active end sits at column 0 of a line does not
-        // include that line -- that is how editors report "selected to the end
-        // of the previous line".
-        let last = if b.max(a) > a.min(b) && selection.active.character == 0 && b > a {
-            b - 1
-        } else {
-            b.max(a)
-        };
-        end = end.max(last);
-    }
-    if start == usize::MAX {
-        return (0, count);
-    }
-    (start.min(count.saturating_sub(1)), (end + 1).min(count))
-}
-
-/// Build the edit, or an empty one when nothing would change.
-///
-/// Returning an empty edit rather than a replace-everything edit matters: a
-/// no-op edit still marks the document modified in most editors, and a
-/// formatter that does that on every save is unusable.
-fn edit_for(
-    out: &[String],
-    input: &[&str],
-    start: usize,
-    end: usize,
-    settings: &Settings,
-    selections: &[Selection],
-) -> Edit {
-    let unchanged = out.len() == input.len() && out.iter().zip(input).all(|(a, b)| a == *b);
-    if unchanged {
-        return Edit::empty();
-    }
-    let mut edit = Edit::replace(start, end, out.to_vec());
-    edit.selections = Some(map_selections(selections, start, out.len(), settings));
-    edit
-}
-
-/// Put the cursor back where it was, as closely as the new text allows.
-///
-/// A wrap can add or remove lines, so a position is kept by preserving the
-/// offset from the start of the wrapped region and clamping it to the new
-/// length. Losing the cursor to the end of the document after formatting is the
-/// single most irritating thing a formatter can do. Every selection passed in
-/// is inside the region by construction -- [`region`] unions them -- so the
-/// clamp covers all of them.
-fn map_selections(
-    selections: &[Selection],
-    start: usize,
-    len: usize,
-    _settings: &Settings,
-) -> Vec<Selection> {
-    let last = len.saturating_sub(1);
-    selections
-        .iter()
-        .map(|selection| {
-            let map = |position: Position| Position {
-                line: start + (position.line.saturating_sub(start)).min(last),
-                character: position.character,
-            };
-            Selection {
-                anchor: map(selection.anchor),
-                active: map(selection.active),
-            }
-        })
-        .collect()
 }
 
 /// The processor for a language: whole-document prose, or code with comments.
@@ -710,12 +872,17 @@ fn single_line_auto_wrap(
         column,
         Some(cursor),
     );
-    // The space that triggered the wrap is kept when it was typed at the end of
-    // the text: dropping it welds the next keystroke onto the last word.
+    // The space that triggered the wrap is kept when it was typed at the end
+    // of the text: dropping it welds the next keystroke onto the last word.
+    // `typed_end` sits past the typed space, so the check runs on the text up
+    // to it, not up to the content's old end -- the space is exactly what is
+    // beyond `content_end`.
     let keep_space = !newline
         && typed_end >= line[..parts.content_end].chars().count()
         && parts.suffix.is_empty()
-        && line[..parts.content_end].ends_with(' ');
+        && line
+            .get(..typed_end.min(line.chars().count()))
+            .is_some_and(|text| text.ends_with(' '));
     if keep_space {
         if let Some(last) = out.last_mut() {
             last.push(' ');
@@ -820,9 +987,11 @@ fn cursor_after(
     inserted: &str,
 ) -> Position {
     if newline {
+        // The cursor follows the Enter onto the last line the edit made, at
+        // the end of the indent it typed -- where the next character lands.
         let indent = inserted.chars().skip(1).take_while(|c| *c == ' ').count();
         return Position {
-            line: line + out.len(),
+            line: line + out.len().saturating_sub(1),
             character: indent,
         };
     }
@@ -889,6 +1058,7 @@ mod tests {
         Settings {
             column: 20,
             tab_width: 4,
+            ..Default::default()
         }
     }
 

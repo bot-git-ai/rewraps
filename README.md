@@ -43,26 +43,22 @@ open *Keyboard Shortcuts*, search for `rewraps.wrap`, and bind it. In
 
 ### Where the column comes from
 
-Rewraps reads **`editor.rulers`**, which also draws the guide you aim at. The
-first ruler is the column; a language-specific list replaces the global one, so
-this is the whole configuration:
+The column is resolved the way Rewrap resolves it: **`rewraps.wrappingColumn`**
+first, then the first **`editor.rulers`** entry — which also draws the guide you
+aim at — then `editor.wordWrapColumn`, then 80. A language-specific list
+replaces the global one, so this is the whole configuration:
 
 ```json
 {
-  "editor.rulers": [88],
-  "[markdown]": { "editor.rulers": [80] },
-  "[python]":   { "editor.rulers": [72] }
+  "rewraps.wrappingColumn": 88,
+  "[python]": { "rewraps.wrappingColumn": 72 },
+  "[rust]":   { "rewraps.wrappingColumn": 0 }
 }
 ```
 
-If no ruler is set for the file, the first explicit wrap asks for a column and
-remembers the answer **for that language**. There is no guessed default: wrapping
-at a column nobody chose is how text ends up at 80 by accident.
-
-Dismissing that prompt does nothing at all — no wrap, no default.
-
-Auto-wrap never asks and never guesses: with no ruler for the file it does
-nothing, and an explicit wrap asks instead.
+**A column of 0 unwraps**: paragraphs are joined and the hard wraps are taken
+out. The "Rewraps: Wrap at Column..." command does the same for one operation —
+leave the box blank and press Enter to unwrap, Escape to do nothing.
 
 When you type a word past the column, the text moves to the next line and **the
 cursor goes with it** — it ends up after the word it pushed down, not stranded at
@@ -70,21 +66,18 @@ the end of the line that just got shorter.
 
 ### Auto-wrap
 
-Auto-wrap defaults to **on**. It fires only when you type whitespace that pushes
-the current line past the column — not on paste, undo, or a multi-cursor edit,
-because an automatic rewrite that guesses wrong fights your undo history. The
-status bar shows whether it is on for the open file; the toggle command
-overrides the setting per file.
+Auto-wrap defaults to **on**. It fires only when you type a space or press Enter
+that pushes the current line past the column — not on paste, undo, or a
+multi-cursor edit. The status bar shows whether it is on for the open file; the
+toggle command overrides the setting per file.
 
 ## Not the same as Rewrap
+
+Where this behaves differently from Rewrap, that is a deliberate choice:
 
 - **No ruler cycling.** Rewrap moves to the next ruler when you wrap twice in a
   row. Here the first ruler is the column, always: the same command should do
   the same thing every time.
-- **A prompt instead of a silent 80** for an explicit wrap when no column is
-  configured. Auto-wrap, which cannot prompt, uses 80.
-- **A single-line Python string is never split.** Splitting `"""SELECT 1"""`
-  inserts a newline into the value; only multi-line strings are wrapped.
 - **Fewer settings.** No double-sentence spacing, no "reformat" mode, no
   format-on-save, no custom-language JSON.
 - **Nested block comments are counted**, so `(* a (* b *) c *)` and
@@ -92,7 +85,7 @@ overrides the setting per file.
 
 ## Supported languages
 
-57 languages, each with fixtures: Ada, Batch, C, C#, C++, CMake, CSS, Clojure, Common Lisp, D, Dockerfile, Elixir, Elm, F#, Go, GraphQL, Groovy, HTML, Haskell, INI, JSON, Java, Julia, Kotlin, LaTeX, Less, Lua, MATLAB, Makefile, Markdown, OCaml, Objective-C, PHP, Perl, PlainText, PowerShell, Prolog, Protobuf, PureScript, Python, R, Ruby, Rust, SCSS, SQL, Scala, Scheme, Shell, Svelte, Swift, TOML, TypeScript, Verilog, Vue, XAML, XML, YAML.
+62 languages, each with fixtures: Ada, Batch, C, C#, C++, CMake, CSS, Clojure, Common Lisp, D, Dart, Dockerfile, Elixir, Elm, F#, Go, GraphQL, Groovy, HTML, Haskell, INI, JSON, Java, Julia, Kotlin, LaTeX, Lean, Less, Lua, MATLAB, Makefile, Markdown, OCaml, Objective-C, Octave, PHP, Perl, PlainText, PowerShell, Prolog, Protobuf, PureScript, Python, R, Ruby, Rust, reStructuredText, SCSS, SQL, Scala, Scheme, Shell, Svelte, Swift, Tcl, TOML, TypeScript, Verilog, Vue, XAML, XML, YAML.
 
 `cargo xtask coverage` prints the table with its fixture count, and the data
 lives in [`languages/`](languages) — one JSON file per language.

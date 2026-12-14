@@ -1,0 +1,8 @@
+{
+  "$schema": "./schema.json",
+  "name": "reStructuredText",
+  "id": "restructuredtext",
+  "ext": [".rst", ".rest"],
+  "document": "docstring",
+  "notes": "A prose file, like Markdown, read as a docstring: paragraphs and lists wrap, while doctest blocks, literal blocks after `::`, and `..` directives (with their bodies) are frozen -- the same guards a Python docstring gets, because reStructuredText is what a Python docstring is written in."
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "./schema.json",
+  "name": "Lean",
+  "ext": [".lean"],
+  "comments": [
+    { "line": "--", "dialect": "markdown" },
+    { "kind": "delimited", "start": "/-", "end": "-/", "dialect": "markdown" }
+  ]
+}

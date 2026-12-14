@@ -122,6 +122,7 @@ mod tests {
         Settings {
             column: 20,
             tab_width: 4,
+            ..Default::default()
         }
     }
 
@@ -254,6 +255,7 @@ mod tracking_tests {
         Settings {
             column: 20,
             tab_width: 4,
+            ..Default::default()
         }
     }
 

@@ -1,0 +1,58 @@
+# Dart
+
+[case]
+name = a doc comment wraps
+language = dart
+column = 30
+-- input
+/// alpha beta gamma delta epsilon
+/// zeta eta theta
+-- output
+/// alpha beta gamma delta
+/// epsilon zeta eta theta
+[case]
+name = a dartdoc tag starts its own block
+language = dart
+column = 30
+-- input
+/// Gets the answer.
+/// @nodoc the annotation stays here alone.
+-- output
+/// Gets the answer.
+/// @nodoc the annotation
+/// stays here alone.
+[case]
+name = a template tag line is frozen
+language = dart
+column = 30
+-- input
+/// {@template a}
+/// alpha beta gamma delta epsilon zeta eta
+/// {@endtemplate}
+-- output
+/// {@template a}
+/// alpha beta gamma delta
+/// epsilon zeta eta
+/// {@endtemplate}
+[case]
+name = a plain line comment wraps
+language = dart
+column = 30
+-- input
+// alpha beta gamma delta epsilon
+-- output
+// alpha beta gamma delta
+// epsilon
+[case]
+name = a block comment keeps its decoration
+language = dart
+column = 30
+-- input
+/**
+ * alpha beta gamma delta epsilon zeta eta theta
+ */
+-- output
+/**
+ * alpha beta gamma delta
+ * epsilon zeta eta theta
+ */

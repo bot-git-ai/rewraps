@@ -20,6 +20,7 @@ fn wrap(language: &str, column: i32, input: &[&str]) -> Vec<String> {
     let settings = Settings {
         column,
         tab_width: 4,
+        ..Default::default()
     };
     let edit = rewrap_core::rewrap(&file, &settings, &[], input);
     if edit.is_empty() {
@@ -179,6 +180,7 @@ fn no_space_after_a_closing_marker() {
         &Settings {
             column: 30,
             tab_width: 4,
+            ..Default::default()
         },
         " ",
         Position {
@@ -211,6 +213,7 @@ fn typing_in_a_docstring_wraps_it() {
     let settings = Settings {
         column: 40,
         tab_width: 4,
+        ..Default::default()
     };
     let body =
         "    2. maybe_auto_wrap has no automated tests at all. I checked: zero tests and soeafasd";
@@ -267,6 +270,7 @@ mod selecting_part_of_a_block {
         Settings {
             column: 40,
             tab_width: 4,
+            ..Default::default()
         }
     }
 

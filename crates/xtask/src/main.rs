@@ -255,7 +255,11 @@ fn render_case(lines: &[String]) -> Vec<String> {
         language,
         path: String::new(),
     };
-    let settings = rewrap_core::Settings { column, tab_width };
+    let settings = rewrap_core::Settings {
+        column,
+        tab_width,
+        ..Default::default()
+    };
     let borrowed: Vec<&str> = input.iter().map(String::as_str).collect();
     let edit = rewrap_core::rewrap(&file, &settings, &[], &borrowed);
     let output = if edit.is_empty() {

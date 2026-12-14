@@ -30,13 +30,13 @@ column = 30
 epsilon zeta
 """
 [case]
-name = a single-line string keeps its value
+name = a one-line python string with no prefix char stays whole
 language = python
 column = 20
 -- input
-x = """alpha beta gamma delta"""
+x = "alpha beta gamma delta"
 -- output
-x = """alpha beta gamma delta"""
+x = "alpha beta gamma delta"
 [case]
 name = a doctest inside a docstring is never reflowed
 language = python

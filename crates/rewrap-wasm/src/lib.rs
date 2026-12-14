@@ -11,8 +11,12 @@ use wasm_bindgen::prelude::*;
 
 use rewrap_core::{Edit, File, Position, Selection, Settings};
 
-fn settings(column: i32, tab_width: usize) -> Settings {
-    Settings { column, tab_width }
+fn settings(column: i32, tab_width: usize, whole_comment: bool) -> Settings {
+    Settings {
+        column,
+        tab_width,
+        whole_comment,
+    }
 }
 
 fn to_strings(lines: js_sys::Array) -> Vec<String> {
@@ -94,6 +98,7 @@ pub fn rewrap(
     path: &str,
     column: i32,
     tab_width: usize,
+    whole_comment: bool,
     lines: js_sys::Array,
     selections: js_sys::Array,
 ) -> js_sys::Object {
@@ -104,7 +109,12 @@ pub fn rewrap(
         language: language.to_string(),
         path: path.to_string(),
     };
-    let edit = rewrap_core::rewrap(&file, &settings(column, tab_width), &selections, &borrowed);
+    let edit = rewrap_core::rewrap(
+        &file,
+        &settings(column, tab_width, whole_comment),
+        &selections,
+        &borrowed,
+    );
     edit_to_js(&edit)
 }
 
@@ -134,7 +144,7 @@ pub fn maybe_auto_wrap(
     };
     let edit = rewrap_core::maybe_auto_wrap(
         &file,
-        &settings(column, tab_width),
+        &settings(column, tab_width, true),
         inserted,
         Position { line, character },
         &borrowed,

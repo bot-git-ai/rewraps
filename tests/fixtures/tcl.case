@@ -1,0 +1,28 @@
+# Tcl
+
+[case]
+name = a comment wraps and code stays
+language = tcl
+column = 30
+-- input
+# alpha beta gamma delta
+# epsilon zeta
+set x 1
+# another comment here
+-- output
+# alpha beta gamma delta
+# epsilon zeta
+set x 1
+# another comment here
+[case]
+name = a comment next to code is not the same block
+language = tcl
+column = 30
+-- input
+# alpha beta gamma
+set y 2
+# delta epsilon zeta eta
+-- output
+# alpha beta gamma
+set y 2
+# delta epsilon zeta eta

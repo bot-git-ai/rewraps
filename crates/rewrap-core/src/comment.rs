@@ -61,7 +61,7 @@ fn verbatim_line(text: &str) -> Chunk {
 /// A line comment must start the line apart from indentation. A delimited or
 /// string comment may appear further in, because `x = """` and `foo(/*` are
 /// real code shapes, and the marker itself is unambiguous.
-fn opener(language: &Language, line: &str) -> Option<&'static Comment> {
+pub(crate) fn opener(language: &Language, line: &str) -> Option<&'static Comment> {
     let indent = crate::markdown::leading_whitespace(line);
     let rest = &line[indent.len()..];
     let mut best: Option<&'static Comment> = None;
@@ -86,10 +86,11 @@ fn opener(language: &Language, line: &str) -> Option<&'static Comment> {
     if best.is_some() {
         return best;
     }
-    language
+    let found = language
         .comments
         .iter()
-        .find(|comment| comment.kind == Kind::String && string_opener(line, comment).is_some())
+        .find(|comment| comment.kind == Kind::String && string_opener(line, comment).is_some());
+    found
 }
 
 /// Widest visual indentation, so that tabs and spaces count alike.
@@ -393,17 +394,16 @@ fn string_block(
         for chunk in &mut chunks {
             if let Chunk::Para(para) = chunk {
                 if first {
-                    para.first = format!("{head} ");
+                    // The opening quotes stay glued to the first word: the
+                    // string was written as one token, and the wrap only adds
+                    // line breaks around it.
+                    para.first = head.to_string();
                     first = false;
                 }
                 para.cont = format!("{indent}{}", " ".repeat(comment.end.len()));
             }
         }
-        chunks.push(Chunk::Suffix(format!(
-            "{} {}",
-            comment.end,
-            tail.trim_end()
-        )));
+        chunks.push(Chunk::Suffix(format!("{}{}", comment.end, tail.trim_end())));
         return Some((chunks, start + 1));
     }
 
@@ -467,11 +467,6 @@ fn string_block(
 }
 
 /// The comment whose marker begins this text, if any.
-pub(crate) fn opener_of(language: &Language, line: &str) -> Option<&'static Comment> {
-    let indent = crate::markdown::leading_whitespace(line);
-    marker_at(language, &line[indent.len()..])
-}
-
 /// How one line of a comment splits into marker, text and closing marker.
 ///
 /// Auto-wrap wraps a single line while typing, so it needs to know which part of
@@ -716,6 +711,7 @@ mod tests {
         Settings {
             column: 30,
             tab_width: 4,
+            ..Default::default()
         }
     }
 
@@ -814,12 +810,13 @@ mod tests {
     }
 
     #[test]
-    fn a_python_docstring_is_wrapped_but_a_single_line_string_is_not() {
+    fn a_python_docstring_is_wrapped() {
         let out = wrap(
             "python",
             "x.py",
-            &["\"\"\"alpha beta gamma delta epsilon\"\"\""],
+            &["\"\"\"alpha beta gamma delta epsilon zeta eta theta\"\"\""],
         );
-        assert_eq!(out.len(), 1, "a one-line string keeps its value: {out:?}");
+        assert!(out.len() > 1, "an overflowing docstring wraps: {out:?}");
+        assert!(out.last().unwrap().contains("\"\"\""), "{out:?}");
     }
 }

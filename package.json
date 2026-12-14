@@ -2,7 +2,7 @@
   "name": "rewraps",
   "displayName": "Rewraps",
   "description": "Hard word wrapping for comments and other text, at a given column.",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "publisher": "wdomitrz",
   "license": "AGPL-3.0-only",
   "repository": {
@@ -44,6 +44,21 @@
     "configuration": {
       "title": "Rewraps",
       "properties": {
+        "rewraps.wrappingColumn": {
+          "scope": "language-overridable",
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "markdownDescription": "The column to wrap at. When unset, the first `editor.rulers` entry is used, then `editor.wordWrapColumn`, then 80. Set it to `0` to unwrap (join hard-wrapped lines)."
+        },
+        "rewraps.wholeComment": {
+          "scope": "language-overridable",
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "With the cursor inside a comment, wrap the whole comment. When `false`, only the paragraph under the cursor is wrapped."
+        },
         "rewraps.autoWrap.enabled": {
           "scope": "language-overridable",
           "type": "boolean",

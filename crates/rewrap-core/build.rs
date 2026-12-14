@@ -37,7 +37,7 @@ const KINDS: &[&str] = &["line", "delimited", "string"];
 /// Keys a language file may carry. Anything else is a typo that would silently
 /// do nothing, which is the failure mode a schema is meant to remove.
 const LANGUAGE_KEYS: &[&str] = &[
-    "$schema", "name", "id", "ext", "comments", "document", "notes",
+    "$schema", "name", "id", "ext", "comments", "document", "fallback", "notes",
 ];
 const COMMENT_KEYS: &[&str] = &[
     "kind",
@@ -147,12 +147,23 @@ fn main() {
                 check_duplicates(path, &parsed);
             }
         }
+        let fallback = json
+            .get("fallback")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if fallback && document.is_none() {
+            fail(
+                path,
+                "\"fallback: true\" needs a \"document\" dialect to fall back to",
+            );
+        }
         languages.push(Language {
             name,
             id,
             ext,
             comments: parsed,
             document,
+            fallback,
         });
     }
 
@@ -163,9 +174,10 @@ fn main() {
         let document = language
             .document
             .map_or_else(|| "None".to_string(), |d| format!("Some(Dialect::{d})"));
+        let fallback = language.fallback;
         let _ = writeln!(
             out,
-            "    Language {{ name: {:?}, id: {:?}, ext: &[{}], document: {document}, comments: &[",
+            "    Language {{ name: {:?}, id: {:?}, ext: &[{}], document: {document}, fallback: {fallback}, comments: &[",
             language.name,
             language.id,
             ext.join(", ")
@@ -208,6 +220,7 @@ struct Language {
     ext: Vec<String>,
     comments: Vec<Comment>,
     document: Option<&'static str>,
+    fallback: bool,
 }
 
 struct Comment {

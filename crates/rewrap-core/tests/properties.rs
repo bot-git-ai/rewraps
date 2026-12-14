@@ -83,6 +83,7 @@ fn wrap(lines: &[&str], column: i32) -> Vec<String> {
     let settings = Settings {
         column,
         tab_width: 4,
+        ..Default::default()
     };
     let edit = rewrap_core::rewrap(&file, &settings, &[], lines);
     if edit.is_empty() {
@@ -242,6 +243,7 @@ fn wrap_any<S: AsRef<str>>(language: &str, lines: &[S], column: i32) -> Vec<Stri
     let settings = Settings {
         column,
         tab_width: 4,
+        ..Default::default()
     };
     let edit = rewrap_core::rewrap(&file, &settings, &[], &borrowed);
     if edit.is_empty() {

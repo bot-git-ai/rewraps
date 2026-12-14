@@ -1,0 +1,35 @@
+# Lean
+
+[case]
+name = a line comment wraps
+language = lean
+column = 30
+-- input
+-- alpha beta gamma delta epsilon
+x
+-- output
+-- alpha beta gamma delta
+-- epsilon
+x
+[case]
+name = a block comment wraps
+language = lean
+column = 30
+-- input
+/- alpha beta gamma
+   delta epsilon -/
+x
+-- output
+/- alpha beta gamma delta
+   epsilon -/
+x
+[case]
+name = an unterminated block comment is left alone
+language = lean
+column = 30
+-- input
+/- alpha beta gamma delta epsilon zeta eta theta
+x
+-- output
+/- alpha beta gamma delta
+ epsilon zeta eta theta x

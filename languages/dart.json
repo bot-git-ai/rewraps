@@ -1,0 +1,12 @@
+{
+  "$schema": "./schema.json",
+  "name": "Dart",
+  "ext": [".dart"],
+  "comments": [
+    { "line": "///", "dialect": "dartdoc" },
+    { "line": "//", "dialect": "markdown" },
+    { "kind": "delimited", "start": "/**", "end": "*/", "decorate": "*", "dialect": "dartdoc" },
+    { "kind": "delimited", "start": "/*", "end": "*/", "dialect": "markdown" }
+  ],
+  "notes": "DartDoc comments are `///` or `/** */`; the `@nodoc`, `@template`, `@endtemplate` and `@macro` tags start their own block or freeze their line, which the dartdoc dialect handles."
+}

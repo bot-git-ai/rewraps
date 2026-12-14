@@ -96,6 +96,7 @@ mod tests {
         Settings {
             column: 80,
             tab_width: 4,
+            ..Default::default()
         }
     }
 

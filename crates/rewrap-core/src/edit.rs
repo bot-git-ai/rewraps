@@ -18,6 +18,9 @@ pub struct Settings {
     /// unwrapping is expressed.
     pub column: i32,
     pub tab_width: usize,
+    /// With a cursor inside a comment, wrap the whole comment (`true`, the
+    /// shape of `rewrap.wholeComment`) or only the paragraph under the cursor.
+    pub whole_comment: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +28,7 @@ impl Default for Settings {
         Self {
             column: 0,
             tab_width: 4,
+            whole_comment: true,
         }
     }
 }

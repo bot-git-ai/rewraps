@@ -76,6 +76,9 @@ pub struct Language {
     pub ext: &'static [&'static str],
     /// Set for a prose file, where the whole document is content.
     pub document: Option<Dialect>,
+    /// This language is the editor's "I do not know": its id must not count
+    /// as a decision about what a file is.
+    pub fallback: bool,
     pub comments: &'static [Comment],
 }
 
@@ -96,9 +99,13 @@ impl Language {
         // the id of the fallback language. Treating it as a decision would stop
         // the extension from ever being consulted, which is how a `.md` opened
         // as an unknown file would stop being wrapped as Markdown.
+        // One language is the editor's "I do not know" (the table marks it
+        // `fallback`), so its id must not count as a decision, or a `.md`
+        // opened as an unknown file would never reach its extension and would
+        // stop being wrapped as Markdown.
         let is_default_id = LANGUAGES
             .iter()
-            .any(|language| language.document.is_some() && language.id == id);
+            .any(|language| language.id == id && language.fallback);
         if !id.is_empty() && !is_default_id {
             if let Some(found) = LANGUAGES.iter().find(|candidate| {
                 candidate.id == id

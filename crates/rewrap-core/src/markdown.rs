@@ -67,6 +67,17 @@ pub(crate) fn parse(settings: &Settings, lines: &[Line]) -> Vec<Chunk> {
             continue;
         }
 
+        // A footnote definition wraps like a list item: marker glued, content
+        // hanging four spaces in, later paragraphs of the footnote staying
+        // inside it. Frozen would lose the wrap; prose would re-flow the
+        // marker into the sentence above.
+        if let Some(marker) = footnote_marker(&line.text) {
+            let end = footnote_end(lines, i);
+            chunks.extend(footnote_chunks(settings, &lines[i..end], &marker));
+            i = end;
+            continue;
+        }
+
         // Indented code is four spaces past the container. It cannot start
         // mid-paragraph, which is why the check comes after the paragraph case
         // has already had a chance to claim the line.
@@ -91,6 +102,91 @@ pub(crate) fn parse(settings: &Settings, lines: &[Line]) -> Vec<Chunk> {
 
 fn verbatim(lines: &[Line], start: usize, end: usize) -> Chunk {
     Chunk::Verbatim(lines[start..end].iter().map(Line::full).collect())
+}
+
+/// The end of a footnote definition starting at `start`: the next footnote at
+/// the same indent, a blank line not followed by a continuation, or the end of
+/// the lines.
+///
+/// A footnote may continue over blank lines when the next line is indented
+/// four spaces (another paragraph of the same footnote); a blank line followed
+/// by an unindented line ends it.
+fn footnote_end(lines: &[Line], start: usize) -> usize {
+    let mut end = start + 1;
+    while end < lines.len() {
+        let line = &lines[end];
+        if !line.text.trim().is_empty() {
+            if leading_whitespace(&line.text).len() >= 4
+                || footnote_marker(&line.text).is_none() && !line.text.trim_start().starts_with('[')
+            {
+                // A continuation: indented, or plain prose under the marker.
+                end += 1;
+                continue;
+            }
+            if footnote_marker(&line.text).is_some() {
+                break;
+            }
+            break;
+        }
+        // Blank: a footnote continues only if the next line is indented.
+        let next = end + 1;
+        if next < lines.len()
+            && !lines[next].text.trim().is_empty()
+            && leading_whitespace(&lines[next].text).len() >= 4
+        {
+            end = next;
+            continue;
+        }
+        break;
+    }
+    end
+}
+
+/// One footnote definition as chunks: the marker glued to the first word,
+/// continuations four spaces in, indented paragraphs kept.
+fn footnote_chunks(_settings: &Settings, lines: &[Line], marker: &str) -> Vec<Chunk> {
+    let mut chunks = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        // Later paragraphs of the footnote: indented four spaces, emitted as
+        // written (a further indent would be code).
+        if i > 0 && leading_whitespace(&lines[i].text).len() >= 4 {
+            let start = i;
+            while i < lines.len()
+                && (lines[i].text.trim().is_empty()
+                    || leading_whitespace(&lines[i].text).len() >= 4)
+            {
+                i += 1;
+            }
+            chunks.push(verbatim(lines, start, i));
+            continue;
+        }
+        let mut para = Para::new(String::new(), " ".repeat(4));
+        if i == 0 {
+            // The marker is the paragraph's own prefix, written as it was
+            // written -- the whitespace between the colon and the content is
+            // not significant, so it is kept, not normalised. Continuations
+            // hang four spaces from the line's start, which is the indent the
+            // footnote's own later paragraphs already use.
+            let content = &lines[0].text.trim_start()[marker.len()..];
+            para.first = marker.to_string();
+            para.push(content);
+        } else {
+            para.first = " ".repeat(4);
+            para.push(&lines[i].text);
+        }
+        i += 1;
+        while i < lines.len()
+            && !lines[i].text.trim().is_empty()
+            && leading_whitespace(&lines[i].text).len() < 4
+            && footnote_marker(&lines[i].text).is_none()
+        {
+            para.push(&lines[i].text);
+            i += 1;
+        }
+        chunks.push(Chunk::Para(para));
+    }
+    chunks
 }
 
 fn is_previous_paragraph(chunks: &[Chunk]) -> bool {
@@ -359,9 +455,34 @@ fn is_link_reference(text: &str) -> bool {
     let Some(rest) = trimmed.strip_prefix('[') else {
         return false;
     };
-    // `[label]: destination`
-    rest.split_once("]:")
-        .is_some_and(|(label, _)| !label.is_empty() && !label.contains('['))
+    // `[label]: destination`. A footnote definition (`[^1]: text`) is *not*
+    // this: its label starts with `^`, and a footnote wraps like a list item
+    // with a hanging indent instead of being frozen (see `footnote_marker`).
+    rest.split_once("]:").is_some_and(|(label, _)| {
+        !label.is_empty() && !label.contains('[') && !label.starts_with('^')
+    })
+}
+
+/// A footnote definition's marker, as the text that precedes its content.
+///
+/// `[^1]: foot note` wraps as a paragraph whose continuation lines are
+/// indented four spaces -- the shape the Markdown Extended flavors give it,
+/// and the shape Rewrap reproduces. The marker is content: re-flowing it
+/// would break the reference from the text above, so it stays glued to the
+/// first word and the wrap continues under the content.
+pub(crate) fn footnote_marker(text: &str) -> Option<String> {
+    let trimmed = text.trim_start();
+    let rest = trimmed.strip_prefix("[^")?;
+    let (label, after) = rest.split_once("]:")?;
+    if label.is_empty() || label.contains('[') {
+        return None;
+    }
+    // Everything up to and including the colon, plus the spaces that follow
+    // it: the content starts after those, and continuation lines line up
+    // under the content, not under the marker.
+    let consumed = trimmed.len() - after.len();
+    let spaces = leading_whitespace(&trimmed[consumed..]);
+    Some(trimmed[..consumed + spaces.len()].to_string())
 }
 
 /// Whether a line holds a pipe that is not escaped.
@@ -510,6 +631,7 @@ mod tests {
         Settings {
             column: 20,
             tab_width: 4,
+            ..Default::default()
         }
     }
 

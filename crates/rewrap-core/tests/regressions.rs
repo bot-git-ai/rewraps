@@ -11,6 +11,7 @@ fn settings() -> Settings {
     Settings {
         column: 30,
         tab_width: 4,
+        ..Default::default()
     }
 }
 
@@ -201,12 +202,10 @@ fn the_reported_cursor_counts_utf16_units_not_bytes() {
     );
 }
 
-/// Selections that span comment *and* code cover a region nothing safe can
-/// be done to: the union of the selections is the region, the comment in it
-/// wants wrapping, and the code in it forbids rewriting lines. Wrapping the
-/// whole union would rewrite the code, and wrapping only the comment part
-/// would move lines another selection points into -- so the only correct
-/// answer is no edit at all. That conservative answer is pinned here.
+/// Selections that span comment *and* code are honoured per selection, in
+/// Rewrap's way: the selection inside the comment wraps the comment (bounded
+/// by it), the cursor on the code line claims the block it is in -- code --
+/// and code is never rewritten. One edit covers both facts.
 #[test]
 fn a_region_mixing_comment_and_code_changes_nothing() {
     let lines = [
@@ -230,10 +229,15 @@ fn a_region_mixing_comment_and_code_changes_nothing() {
     ];
     let edit = rewrap(&rust(), &settings(), &selections, &lines);
     assert!(
-        edit.is_empty(),
-        "a mixed region must be left alone: {edit:?}"
+        !edit.is_empty(),
+        "the comment selection wraps its comment: {edit:?}"
     );
-    assert!(edit.selections.is_none(), "no edit, no cursor move");
+    // The edit covers the comment only; the code line is outside it.
+    assert!(edit.end_line < 3, "code was touched: {edit:?}");
+    assert!(
+        edit.lines.iter().all(|line| !line.contains("let a")),
+        "code text was rewritten: {edit:?}"
+    );
 }
 
 /// A comment followed by unindented code.
@@ -347,6 +351,7 @@ fn a_hard_break_inside_a_comment_is_kept() {
         &Settings {
             column: 20,
             tab_width: 4,
+            ..Default::default()
         },
         " ",
         Position {

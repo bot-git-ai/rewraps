@@ -79,7 +79,11 @@ fn main() -> ExitCode {
     let Some(column) = column else {
         return usage_error("--column is required");
     };
-    let settings = Settings { column, tab_width };
+    let settings = Settings {
+        column,
+        tab_width,
+        ..Default::default()
+    };
 
     if files.is_empty() {
         let mut input = String::new();

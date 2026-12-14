@@ -153,6 +153,7 @@ fn run(case: &Case) -> Vec<String> {
     let settings = Settings {
         column: case.column,
         tab_width: case.tab_width,
+        ..Default::default()
     };
     let input: Vec<&str> = case.input.iter().map(String::as_str).collect();
     let edit = rewrap_core::rewrap(&file, &settings, &[], &input);
@@ -253,6 +254,7 @@ fn wrapping_is_idempotent() {
         let settings = Settings {
             column: case.column,
             tab_width: case.tab_width,
+            ..Default::default()
         };
         let input: Vec<&str> = first.iter().map(String::as_str).collect();
         let second = rewrap_core::rewrap(&file, &settings, &[], &input);
@@ -332,6 +334,7 @@ fn a_cursor_wraps_the_enclosing_comment() {
     let settings = Settings {
         column: 30,
         tab_width: 4,
+        ..Default::default()
     };
     // Cursor on the second comment line only.
     let cursor = Selection {
@@ -369,6 +372,7 @@ fn a_cursor_on_code_does_nothing() {
     let settings = Settings {
         column: 20,
         tab_width: 4,
+        ..Default::default()
     };
     let cursor = Selection {
         anchor: Position {
@@ -396,6 +400,7 @@ mod auto_wrap {
         Settings {
             column: 30,
             tab_width: 4,
+            ..Default::default()
         }
     }
 
@@ -487,6 +492,7 @@ mod auto_wrap {
         let settings = Settings {
             column: 30,
             tab_width: 4,
+            ..Default::default()
         };
         let line = "/** alpha beta gamma delta epsilon */";
         let edit = maybe_auto_wrap(
@@ -541,6 +547,7 @@ mod auto_wrap {
         let settings = Settings {
             column: 30,
             tab_width: 4,
+            ..Default::default()
         };
         let lines = ["/**", " * alpha beta gamma delta epsilon zeta ", " */"];
         let edit = maybe_auto_wrap(
@@ -587,6 +594,7 @@ mod auto_wrap {
         let settings = Settings {
             column: 30,
             tab_width: 4,
+            ..Default::default()
         };
         let lines = ["/**", " * alpha beta gamma delta epsilon zeta */"];
         let edit = maybe_auto_wrap(
@@ -616,6 +624,7 @@ mod auto_wrap {
         let settings = Settings {
             column: 30,
             tab_width: 4,
+            ..Default::default()
         };
         let lines = [
             "/** alpha beta gamma delta epsilon zeta and more words here ",
@@ -692,6 +701,7 @@ mod auto_wrap {
         let settings = Settings {
             column: 30,
             tab_width: 4,
+            ..Default::default()
         };
         let edit = maybe_auto_wrap(
             &file,
@@ -705,10 +715,13 @@ mod auto_wrap {
         );
         assert!(!edit.is_empty(), "the first line was past the column");
         let cursor = edit.selections.expect("auto-wrap sets the cursor")[0].active;
+        // On the last line the edit made, where the next character lands --
+        // Rewrap puts it at line+1 with the typed indent, which is exactly
+        // this: the bottom of the wrapped text.
         assert_eq!(
             cursor.line,
-            edit.lines.len(),
-            "cursor belongs below the wrapped lines"
+            edit.lines.len() - 1,
+            "cursor belongs on the last wrapped line"
         );
         assert_eq!(cursor.character, 0);
     }
@@ -726,6 +739,7 @@ mod block_comments_stay_one_block {
         Settings {
             column,
             tab_width: 4,
+            ..Default::default()
         }
     }
 
@@ -831,6 +845,7 @@ fn dbg_end2() {
     let s = Settings {
         column: 30,
         tab_width: 4,
+        ..Default::default()
     };
     let typed = " * epsilon zeta  */";
     eprintln!(
@@ -883,6 +898,7 @@ mod typing_on_the_last_line_of_a_block_comment {
         Settings {
             column: 30,
             tab_width: 4,
+            ..Default::default()
         }
     }
 
@@ -975,6 +991,7 @@ mod the_comment_is_the_unit {
         Settings {
             column: 34,
             tab_width: 4,
+            ..Default::default()
         }
     }
 
@@ -1043,6 +1060,7 @@ mod the_comment_is_the_unit {
             &Settings {
                 column: 34,
                 tab_width: 4,
+                ..Default::default()
             },
             " ",
             Position {

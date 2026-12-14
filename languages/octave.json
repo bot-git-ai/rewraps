@@ -1,0 +1,12 @@
+{
+  "$schema": "./schema.json",
+  "name": "Octave",
+  "id": "octave",
+  "ext": [".oct"],
+  "comments": [
+    { "line": "##", "dialect": "markdown" },
+    { "line": "%", "not_followed_by": "!", "dialect": "markdown" },
+    { "line": "#", "not_followed_by": "!", "dialect": "markdown" }
+  ],
+  "notes": "Octave shares MATLAB's .m extension, so it is matched only by an explicit octave language id. `%`/`#` (and `##`) line comments wrap; `%!` demo blocks are code and `not_followed_by: \"!\"` keeps them out of the comment table; `%{ %}` and `#{ #}` block comments are left alone rather than risk reflowing their inline markers."
+}

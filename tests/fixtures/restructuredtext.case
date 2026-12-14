@@ -1,0 +1,66 @@
+# reStructuredText
+
+[case]
+name = a paragraph wraps
+language = restructuredtext
+column = 30
+-- input
+alpha beta gamma delta epsilon
+zeta eta theta iota
+-- output
+alpha beta gamma delta epsilon
+zeta eta theta iota
+[case]
+name = a doctest block is frozen
+language = restructuredtext
+column = 30
+-- input
+>>> print("alpha beta gamma delta epsilon zeta")
+alpha beta gamma delta epsilon
+-- output
+>>> print("alpha beta gamma delta epsilon zeta")
+alpha beta gamma delta epsilon
+[case]
+name = a literal block after a double colon is frozen
+language = restructuredtext
+column = 30
+-- input
+Example::
+
+    alpha beta gamma delta epsilon zeta eta theta
+-- output
+Example::
+
+    alpha beta gamma delta epsilon zeta eta theta
+[case]
+name = a directive and its body are frozen
+language = restructuredtext
+column = 30
+-- input
+.. note:: alpha beta gamma delta
+   epsilon zeta eta theta iota
+-- output
+.. note:: alpha beta gamma delta
+   epsilon zeta eta theta iota
+[case]
+name = a field list entry starts its own paragraph
+language = restructuredtext
+column = 30
+-- input
+:param x: the value of x described at length here
+:returns: nothing at all
+-- output
+:param x: the value of x
+described at length here
+:returns: nothing at all
+[case]
+name = a bullet list keeps its marker
+language = restructuredtext
+column = 30
+-- input
+* alpha beta gamma delta epsilon
+* zeta eta theta iota
+-- output
+* alpha beta gamma delta
+  epsilon
+* zeta eta theta iota

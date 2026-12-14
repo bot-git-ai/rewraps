@@ -262,7 +262,14 @@ fn tags(settings: &Settings, lines: &[Line], dialect: Dialect) -> Vec<Chunk> {
     let mut chunks = Vec::new();
     let mut start = 0usize;
     for i in 1..=lines.len() {
+        // A Dartdoc `{@template ...}` line is markup, not prose: it freezes
+        // its own line, like an XmlDoc tag, while `@param`-style tags start a
+        // block of their own.
+        let frozen = i < lines.len()
+            && dialect == Dialect::Dartdoc
+            && (is_markup_line(&lines[i]) || is_markup_line(&lines[start]));
         let breaks = i == lines.len()
+            || frozen
             || is_tag(&lines[i].text, marker)
             || (is_tag(&lines[start].text, marker)
                 && i > start + 1
@@ -275,6 +282,12 @@ fn tags(settings: &Settings, lines: &[Line], dialect: Dialect) -> Vec<Chunk> {
         }
     }
     chunks
+}
+
+/// Whether a line is nothing but a Dartdoc `{@...}` tag pair.
+fn is_markup_line(line: &Line) -> bool {
+    let trimmed = line.text.trim();
+    (trimmed.starts_with("{@") && trimmed.ends_with('}')) || trimmed == "{@endtemplate}"
 }
 
 fn is_tag(text: &str, marker: char) -> bool {
@@ -417,6 +430,7 @@ mod tests {
         Settings {
             column: 28,
             tab_width: 4,
+            ..Default::default()
         }
     }
 

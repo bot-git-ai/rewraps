@@ -1,0 +1,53 @@
+# Octave
+
+[case]
+name = a percent comment wraps
+language = octave
+column = 30
+-- input
+% alpha beta gamma delta epsilon
+x = 1;
+-- output
+% alpha beta gamma delta
+% epsilon
+x = 1;
+[case]
+name = a double-hash comment wraps
+language = octave
+column = 30
+-- input
+## alpha beta gamma delta epsilon zeta
+-- output
+## alpha beta gamma delta
+## epsilon zeta
+[case]
+name = a hash comment wraps
+language = octave
+column = 30
+-- input
+# alpha beta gamma delta epsilon zeta
+-- output
+# alpha beta gamma delta
+# epsilon zeta
+[case]
+name = a block comment is left alone
+language = octave
+column = 30
+-- input
+%{ alpha beta gamma
+   delta epsilon %}
+x = 1;
+-- output
+%{ alpha beta gamma
+   delta epsilon %}
+x = 1;
+[case]
+name = a demo block is code and stays
+language = octave
+column = 30
+-- input
+%! test alpha beta gamma delta epsilon zeta eta theta
+%! assert(1 == 1);
+-- output
+%! test alpha beta gamma delta epsilon zeta eta theta
+%! assert(1 == 1);
