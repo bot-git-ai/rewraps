@@ -36,21 +36,31 @@ function makeEditor (lines, languageId, column) {
   const editor = {
     document, options: {tabSize: 4}, selectionSetters: 0, _sel: null,
     get selection () { return (editor._sel || [new vscode.Selection(0, 0, 0, 0)])[0] },
+    /** Apply one whole-line replacement the way the editor does: the text
+     *  changes, the version moves, the change event fires *in flight* (which
+     *  is where a re-entrancy bug shows), and a caret left alone is moved
+     *  down by the lines the edit added. */
     async edit (build, options) {
       const edits = []
       build({replace: (range, newText) => edits.push({range, newText})})
-      for (const {range, newText} of edits) {
-        document.lines = [...document.lines.slice(0, range.start.line),
-                          ...newText.split('\n'),
-                          ...document.lines.slice(range.end.line + 1)]
-      }
+      if (!edits.length) return false
+      const {range, newText} = edits[0]
+      const count = range.end.line - range.start.line + 1
+      const added = newText.split('\n').length - count
+      document.lines = [...document.lines.slice(0, range.start.line),
+                        ...newText.split('\n'),
+                        ...document.lines.slice(range.end.line + 1)]
       document.version += 1
       state.edits.push({options, count: edits.length})
+      const caret = editor.selection.active
+      if (added !== 0 && caret.line > range.end.line) {
+        editor._sel = [new vscode.Selection(caret.line + added, caret.character, caret.line + added, caret.character)]
+      }
       // The real editor fires the change event while the edit is in flight,
       // which is what a re-entrancy bug shows up against.
       for (const handler of state.changeHandlers) {
-        await handler({document, contentChanges: [{text: ' ', rangeLength: 1,
-          range: {start: {line: 0, character: 0}}}]})
+        await handler({document, contentChanges: [{text: newText, rangeLength: 1,
+          range: {start: {line: range.start.line, character: 0}}}]})
       }
       return true
     },
@@ -64,6 +74,34 @@ function makeEditor (lines, languageId, column) {
     get: (key, fallback) => key === 'editor.rulers' ? [column] : fallback,
   })
   return editor
+}
+
+/** Type into `editor` as the editor would: a string one character at a
+ *  time, a `{text}` piece as one insertion (Enter with its continuation).
+ *  Each keystroke is reported to the extension the way onDidChangeTextDocument
+ *  does, and the handlers are awaited before the next one -- as they are at
+ *  any human typing speed. */
+async function type (editor, pieces) {
+  for (const piece of [].concat(pieces)) {
+    const steps = typeof piece === 'object' ? [piece.text] : [...piece]
+    for (const insertion of steps) {
+      const at = editor.selection.active
+      const line = editor.document.lines[at.line]
+      let caret
+      if (insertion.startsWith('\n')) {
+        editor.document.lines.splice(at.line, 1, line.slice(0, at.character), insertion.slice(1) + line.slice(at.character))
+        caret = new vscode.Selection(at.line + 1, insertion.length - 1, at.line + 1, insertion.length - 1)
+      } else {
+        editor.document.lines[at.line] = line.slice(0, at.character) + insertion + line.slice(at.character)
+        caret = new vscode.Selection(at.line, at.character + insertion.length, at.line, at.character + insertion.length)
+      }
+      editor._sel = [caret]
+      editor.document.version += 1
+      const change = {text: insertion, rangeLength: 0,
+        range: {start: {line: at.line, character: at.character}}}
+      await Promise.all(state.changeHandlers.map(h => h({document: editor.document, contentChanges: [change]})))
+    }
+  }
 }
 
 function activate () {
@@ -124,6 +162,129 @@ check('a line of code is never wrapped', async () => {
   state.edits.length = 0
   await state.commands['rewraps.wrap']()
   assert(state.edits.length === 0, 'a line of code was rewritten')
+})
+
+check('typing a long comment wraps on the space and keeps the caret after it', async () => {
+  const editor = makeEditor(['// '], 'rust', 30)
+  editor._sel = [new vscode.Selection(0, 3, 0, 3)]
+  vscode.window.activeTextEditor = editor
+  state.edits.length = 0
+  await type(editor, ['alpha beta gamma delta epsilon zeta '])
+  assert(state.edits.length === 1, `expected one wrap, got ${state.edits.length}`)
+  assert(JSON.stringify(editor.document.lines) === JSON.stringify(['// alpha beta gamma delta', '// epsilon zeta ']),
+    `unexpected lines ${JSON.stringify(editor.document.lines)}`)
+  const at = editor.selection.active
+  assert(at.line === 1 && at.character === '// epsilon zeta '.length,
+    `caret should follow the space onto the wrapped line: ${JSON.stringify(at)}`)
+})
+
+check('Enter past the column wraps the line and the caret lands on the new line', async () => {
+  const line = '// alpha beta gamma delta epsilon zeta eta theta'
+  const editor = makeEditor([line], 'rust', 30)
+  editor._sel = [new vscode.Selection(0, line.length, 0, line.length)]
+  vscode.window.activeTextEditor = editor
+  state.edits.length = 0
+  await type(editor, ['\n'])
+  assert(state.edits.length === 1, `expected one wrap, got ${state.edits.length}`)
+  assert(JSON.stringify(editor.document.lines) === JSON.stringify(['// alpha beta gamma delta', '// epsilon zeta eta theta', '']),
+    `unexpected lines ${JSON.stringify(editor.document.lines)}`)
+  const at = editor.selection.active
+  assert(at.line === 2 && at.character === 0, `caret should be on the new line: ${JSON.stringify(at)}`)
+  // And the next thing typed lands there.
+  await type(editor, ['iota '])
+  assert(editor.document.lines[2] === 'iota ', `typed onto the wrong line: ${JSON.stringify(editor.document.lines)}`)
+})
+
+check('Enter with the editor\'s comment continuation is Enter, not a paste', async () => {
+  const line = '// alpha beta gamma delta epsilon zeta eta theta'
+  const editor = makeEditor([line], 'rust', 30)
+  editor._sel = [new vscode.Selection(0, line.length, 0, line.length)]
+  vscode.window.activeTextEditor = editor
+  state.edits.length = 0
+  await type(editor, [{text: '\n// '}])
+  assert(state.edits.length === 1, `expected one wrap, got ${state.edits.length}`)
+  assert(JSON.stringify(editor.document.lines) === JSON.stringify(['// alpha beta gamma delta', '// epsilon zeta eta theta', '// ']),
+    `unexpected lines ${JSON.stringify(editor.document.lines)}`)
+  const at = editor.selection.active
+  assert(at.line === 2 && at.character === 3, `caret should follow the continuation: ${JSON.stringify(at)}`)
+})
+
+check('a space on a short line is not an edit', async () => {
+  const editor = makeEditor(['// '], 'rust', 30)
+  editor._sel = [new vscode.Selection(0, 3, 0, 3)]
+  vscode.window.activeTextEditor = editor
+  state.edits.length = 0
+  await type(editor, ['alpha beta '])
+  assert(state.edits.length === 0, `a short line was edited ${state.edits.length} time(s)`)
+  assert(editor.selectionSetters === 0, 'the caret was moved without an edit')
+})
+
+check('the line above the caret is never re-flowed', async () => {
+  const lines = ['// alpha beta gamma delta epsilon zeta eta theta', '// iota kappa lambda mu']
+  const editor = makeEditor(lines, 'rust', 40)
+  editor._sel = [new vscode.Selection(1, lines[1].length, 1, lines[1].length)]
+  vscode.window.activeTextEditor = editor
+  state.edits.length = 0
+  await type(editor, [' nu xi omicron pi rho '])
+  assert(state.edits.length === 1, `expected one wrap, got ${state.edits.length}`)
+  assert(editor.document.lines[0] === lines[0], `the line above changed: ${JSON.stringify(editor.document.lines)}`)
+  const typed = editor.document.lines.slice(1).map(line => line.replace(/^\/\/ /, '')).join(' ')
+  assert(typed.includes('iota kappa lambda mu nu xi omicron pi rho'), JSON.stringify(editor.document.lines))
+})
+
+check('an undo or a redo is not typing', async () => {
+  const line = '// alpha beta gamma delta epsilon zeta eta theta'
+  const editor = makeEditor([line + ' '], 'rust', 30)
+  vscode.window.activeTextEditor = editor
+  state.edits.length = 0
+  // What a redo of the keystroke looks like: a space inserted at a caret,
+  // with the editor marking the change as a redo.
+  const change = {text: ' ', rangeLength: 0, range: {start: {line: 0, character: line.length}}, reason: 2}
+  for (const handler of state.changeHandlers) await handler({document: editor.document, contentChanges: [change], reason: 2})
+  assert(state.edits.length === 0, 'a redo triggered an edit')
+})
+
+check('a keystroke that lands while a wrap is being applied is still typed', async () => {
+  const editor = makeEditor(['// alpha beta gamma delta epsilon'], 'rust', 30)
+  editor._sel = [new vscode.Selection(0, 34, 0, 34)]
+  vscode.window.activeTextEditor = editor
+  // The first keystroke's wrap is held in flight -- its edit has not
+  // resolved -- while a second space arrives on the line the wrap made, past
+  // the column again. The second event must not be mistaken for the wrap.
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const realEdit = editor.edit.bind(editor)
+  let held = false
+  editor.edit = async (build, options) => {
+    const applied = await realEdit(build, options)
+    if (!held) { held = true; await gate }
+    return applied
+  }
+  editor.document.lines[0] += ' '
+  editor.document.version += 1
+  state.edits.length = 0
+  const first = Promise.all(state.changeHandlers.map(h => h({document: editor.document,
+    contentChanges: [{text: ' ', rangeLength: 0, range: {start: {line: 0, character: 33}}}]})))
+  await new Promise(r => setTimeout(r, 0))
+  // The stub applies the text before it fires, so the wrap is in the document
+  // and the caret is still where the keystroke left it: the edit is in flight.
+  assert(state.edits.length === 1, `the wrap did not happen: ${state.edits.length}`)
+  assert(editor.selection.active.line === 0, 'the wrap should still be in flight')
+  // The second keystroke, on the line the first wrap made.
+  editor.document.lines[1] = '// epsilon zeta eta theta iota kappa '
+  editor.document.version += 1
+  editor._sel = [new vscode.Selection(1, 36, 1, 36)]
+  const second = Promise.all(state.changeHandlers.map(h => h({document: editor.document,
+    contentChanges: [{text: ' ', rangeLength: 0, range: {start: {line: 1, character: 35}}}]})))
+  release()
+  await Promise.all([first, second])
+  assert(state.edits.length === 2, `the second keystroke was swallowed: ${state.edits.length}`)
+  assert(editor.document.lines.join(' / ') === '// alpha beta gamma delta / // epsilon zeta eta theta iota / // kappa ',
+    JSON.stringify(editor.document.lines))
+  // The caret is where the second keystroke left it: after its space, on the
+  // line its wrap made -- not dragged back by the first wrap's cursor move.
+  assert(editor.selection.active.line === 2 && editor.selection.active.character === '// kappa '.length,
+    JSON.stringify(editor.selection.active))
 })
 
 ;(async () => {

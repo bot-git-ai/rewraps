@@ -2,7 +2,7 @@
   "name": "rewraps",
   "displayName": "Rewraps",
   "description": "Hard word wrapping for comments and other text, at a given column.",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "publisher": "wdomitrz",
   "license": "AGPL-3.0-only",
   "repository": {

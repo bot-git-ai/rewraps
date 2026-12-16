@@ -536,10 +536,10 @@ mod auto_wrap {
         );
     }
 
-    /// A continuation line inside a block comment carries no marker of its own,
-    /// so nothing used to match it and typing did nothing at all.
+    /// A continuation line inside a block comment carries no marker of its
+    /// own, so nothing used to match it and typing did nothing at all.
     #[test]
-    fn typing_inside_a_multi_line_block_comment_wraps_the_whole_block() {
+    fn typing_inside_a_multi_line_block_comment_wraps_the_typed_line() {
         let file = File {
             language: "typescript".into(),
             path: "x.ts".into(),
@@ -563,26 +563,15 @@ mod auto_wrap {
         assert!(!edit.is_empty(), "typing in a block comment did nothing");
         assert_eq!(
             (edit.start_line, edit.end_line),
-            (0, 2),
-            "the whole block is the unit, not the typed line"
+            (1, 1),
+            "the typed line is the unit, not the whole block: {edit:?}"
         );
-        assert_eq!(edit.lines[0], "/**", "the opening line is kept");
         assert_eq!(
-            edit.lines
-                .iter()
-                .filter(|line| line.contains("/**"))
-                .count(),
-            1,
-            "still one comment"
-        );
-        assert!(edit.lines.join("\n").trim_end().ends_with("*/"));
-        assert!(
-            edit.lines.join(" ").contains("zeta"),
-            "the typed word survives: {:?}",
-            edit.lines
+            edit.lines,
+            vec![" * alpha beta gamma delta", " * epsilon zeta "],
+            "the body line keeps its star"
         );
     }
-
     /// The line that closes the comment keeps the closing marker on its last
     /// line rather than losing it.
     #[test]
@@ -610,13 +599,17 @@ mod auto_wrap {
         assert!(!edit.is_empty(), "typing on the closing line did nothing");
         let text = edit.lines.join("\n");
         assert!(text.trim_end().ends_with("*/"), "still closed: {text}");
-        assert_eq!(text.matches("/**").count(), 1, "still one comment: {text}");
+        // The opening line is above the edit, untouched -- so the comment is
+        // still exactly one comment.
+        assert_eq!((edit.start_line, edit.end_line), (1, 1));
+        assert!(!text.contains("/**"), "no second opening marker: {text}");
     }
 
-    /// The opening line of a block comment that runs on wraps the whole block:
-    /// a comment is the unit, and its body keeps whatever shape it had.
+    /// The opening line of a block comment that runs on: only that line is
+    /// re-flowed, its continuation takes the body's star, and the body and
+    /// the closing marker below are untouched -- still one comment.
     #[test]
-    fn typing_on_an_opening_line_wraps_the_whole_block_and_keeps_it_one_comment() {
+    fn typing_on_an_opening_line_wraps_that_line_and_keeps_the_block() {
         let file = File {
             language: "typescript".into(),
             path: "x.ts".into(),
@@ -641,41 +634,17 @@ mod auto_wrap {
             },
             &lines,
         );
-        let text = edit.lines.join("\n");
+        assert_eq!((edit.start_line, edit.end_line), (0, 0), "{edit:?}");
         assert_eq!(
-            text.matches("/**").count(),
-            1,
-            "still one comment: {:?}",
-            edit.lines
+            edit.lines,
+            vec![
+                "/** alpha beta gamma delta",
+                " * epsilon zeta and more words",
+                " * here ",
+            ],
+            "the continuation carries the body's star, not a second /**"
         );
-        assert!(text.trim_end().ends_with("*/"), "still closed: {text}");
-        // Every body line keeps the decoration, so the block is still a block
-        // comment rather than prose that happens to have a marker above it.
-        for line in &edit.lines[1..] {
-            assert!(
-                line.starts_with(" * ") || line.trim() == "*/",
-                "body lines keep their decoration: {line:?} in {:?}",
-                edit.lines
-            );
-        }
-        // And no word was lost in the reflow.
-        let words = |text: &str| {
-            let mut words: Vec<String> = text
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|word| !word.is_empty())
-                .map(str::to_string)
-                .collect();
-            words.sort();
-            words.dedup();
-            words
-        };
-        let before = words("/** alpha beta gamma delta epsilon zeta and more words here second line of the same comment */");
-        let after = words(&text);
-        for word in before {
-            assert!(after.contains(&word), "lost the word {word:?} in {text}");
-        }
     }
-
     #[test]
     fn a_paste_is_not_auto_wrapped() {
         let line = "// alpha beta gamma delta epsilon zeta eta theta";
@@ -714,15 +683,11 @@ mod auto_wrap {
             &lines,
         );
         assert!(!edit.is_empty(), "the first line was past the column");
-        let cursor = edit.selections.expect("auto-wrap sets the cursor")[0].active;
-        // On the last line the edit made, where the next character lands --
-        // Rewrap puts it at line+1 with the typed indent, which is exactly
-        // this: the bottom of the wrapped text.
-        assert_eq!(
-            cursor.line,
-            edit.lines.len() - 1,
-            "cursor belongs on the last wrapped line"
-        );
+        let cursor = edit.selections.clone().expect("auto-wrap sets the cursor")[0].active;
+        // The edit replaced line 0 with two lines; the new, empty line the
+        // Enter made is below them, and that is where the cursor goes -- it
+        // was on that line before the wrap ran, and the wrap only moved it.
+        assert_eq!(cursor.line, 2, "cursor belongs on the new line: {edit:?}");
         assert_eq!(cursor.character, 0);
     }
 }
@@ -796,13 +761,12 @@ mod block_comments_stay_one_block {
             &lines,
         );
         assert!(!edit.is_empty(), "the line was past the column");
-        assert_eq!(
-            edit.lines
-                .iter()
-                .filter(|line| line.contains("/**"))
-                .count(),
-            1,
-            "exactly the one opening line: {:?}",
+        // Only the typed line is replaced; the opening line above is not in
+        // the edit at all, so there is still exactly one /** in the file.
+        assert_eq!((edit.start_line, edit.end_line), (1, 1));
+        assert!(
+            !edit.lines.iter().any(|line| line.contains("/**")),
+            "{:?}",
             edit.lines
         );
         assert!(edit
@@ -833,57 +797,6 @@ mod block_comments_stay_one_block {
             vec!["/* alpha beta gamma delta", " * epsilon zeta */"]
         );
     }
-}
-
-#[test]
-fn dbg_end2() {
-    use rewrap_core::{maybe_auto_wrap, File, Position, Settings};
-    let ts = File {
-        language: "typescript".into(),
-        path: "x.ts".into(),
-    };
-    let s = Settings {
-        column: 30,
-        tab_width: 4,
-        ..Default::default()
-    };
-    let typed = " * epsilon zeta  */";
-    eprintln!(
-        "before */: {:?}",
-        maybe_auto_wrap(
-            &ts,
-            &s,
-            " ",
-            Position {
-                line: 2,
-                character: 15
-            },
-            &["/**", " * alpha beta gamma delta", typed]
-        )
-        .lines
-    );
-    let rust = File {
-        language: "rust".into(),
-        path: "x.rs".into(),
-    };
-    eprintln!(
-        "rust doc: {:?}",
-        maybe_auto_wrap(
-            &rust,
-            &s,
-            " ",
-            Position {
-                line: 1,
-                character: 22
-            },
-            &[
-                "/// alpha beta gamma delta",
-                "/// epsilon zeta epsilon",
-                "fn main() {}"
-            ]
-        )
-        .lines
-    );
 }
 
 /// The last line of a block comment is where people finish a sentence.
@@ -931,12 +844,13 @@ mod typing_on_the_last_line_of_a_block_comment {
             &lines,
         );
         assert!(!edit.is_empty(), "typing on the last line did nothing");
+        assert_eq!((edit.start_line, edit.end_line), (2, 2), "{edit:?}");
         let text = edit.lines.join("\n");
         assert!(
             text.trim_end().ends_with("*/"),
             "the closing marker stays last: {text}"
         );
-        assert_eq!(text.matches("/**").count(), 1, "still one comment: {text}");
+        assert!(!text.contains("/**"), "no second opening marker: {text}");
         assert!(text.contains("lambda"), "the last word survives: {text}");
     }
 
@@ -956,7 +870,7 @@ mod typing_on_the_last_line_of_a_block_comment {
         assert!(!edit.is_empty(), "typing after */ did nothing");
         let text = edit.lines.join("\n");
         assert!(text.trim_end().ends_with("*/"), "still closed: {text}");
-        assert_eq!(text.matches("/**").count(), 1, "still one comment: {text}");
+        assert!(!text.contains("/**"), "no second opening marker: {text}");
         assert!(text.contains("lambda"), "the word survived: {text}");
     }
 
@@ -976,14 +890,21 @@ mod typing_on_the_last_line_of_a_block_comment {
         let cursor = edit.selections.expect("cursor")[0].active;
         assert_eq!(cursor.line, 3, "one line below where it was typed");
         assert!(cursor.character > 0);
+        let at = &edit.lines[1];
+        assert_eq!(
+            at.chars().take(cursor.character).collect::<String>(),
+            " * lambda",
+            "the cursor is at the end of the wrapped text, before the marker"
+        );
     }
 }
 
-/// A comment is wrapped as a block, not as the line under the cursor.
+/// A line typed into keeps the shape of the block it is in.
 ///
 /// Reported from use: a hanging indent (`#    `) collapsed to `# ` when a line
 /// in the middle of a block was typed in, because the wrap invented the
-/// continuation prefix from that one line.
+/// continuation prefix from that one line. The block is parsed as a whole so
+/// the line's prefix is the paragraph's own; only the typed line is edited.
 mod the_comment_is_the_unit {
     use rewrap_core::{maybe_auto_wrap, File, Position, Settings};
 
@@ -1029,23 +950,14 @@ mod the_comment_is_the_unit {
                 .collect::<Vec<_>>(),
         );
         assert!(!edit.is_empty(), "typing should have wrapped");
+        assert_eq!((edit.start_line, edit.end_line), (2, 2), "{edit:?}");
         for line in &edit.lines {
             assert!(
-                line.starts_with("# ") || line.starts_with("#    "),
-                "a continuation line lost the marker: {line:?} in {:?}",
+                line.starts_with("#    "),
+                "a continuation line lost the hanging indent: {line:?} in {:?}",
                 edit.lines
             );
         }
-        let continuation: Vec<&String> = edit
-            .lines
-            .iter()
-            .filter(|line| line.starts_with("#    "))
-            .collect();
-        assert!(
-            continuation.len() >= 2,
-            "the hanging indent was not preserved: {:?}",
-            edit.lines
-        );
     }
 
     #[test]
@@ -1069,8 +981,9 @@ mod the_comment_is_the_unit {
             },
             &lines,
         );
+        assert_eq!((edit.start_line, edit.end_line), (2, 2), "{edit:?}");
         let cursor = edit.selections.expect("cursor")[0].active;
-        let line = &edit.lines[cursor.line as usize];
+        let line = &edit.lines[cursor.line - edit.start_line];
         assert_eq!(
             line.chars().take(cursor.character).collect::<String>(),
             *line,

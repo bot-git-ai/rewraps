@@ -120,12 +120,16 @@ pub fn rewrap(
 
 /// The edit for typing `inserted` at a position, if one is warranted.
 ///
-/// Eight arguments because that is exactly what the editor has at the moment a
+/// `lines` is the document from line `first` on -- all of it when `first` is
+/// 0 -- and `line` is relative to it. `null` means the typed line's block ran
+/// to the edge of what was passed, so the caller should ask again with the
+/// whole document; an empty edit means there is nothing to do.
+///
+/// Nine arguments because that is exactly what the editor has at the moment a
 /// character arrives, and bundling them into an object would mean allocating
 /// one on every keystroke.
 #[wasm_bindgen]
 #[allow(clippy::too_many_arguments)]
-#[must_use]
 pub fn maybe_auto_wrap(
     language: &str,
     path: &str,
@@ -135,21 +139,54 @@ pub fn maybe_auto_wrap(
     line: usize,
     character: usize,
     lines: js_sys::Array,
-) -> js_sys::Object {
+    first: usize,
+) -> Option<js_sys::Object> {
     let lines = to_strings(lines);
     let borrowed: Vec<&str> = lines.iter().map(String::as_str).collect();
     let file = File {
         language: language.to_string(),
         path: path.to_string(),
     };
-    let edit = rewrap_core::maybe_auto_wrap(
+    let edit = rewrap_core::maybe_auto_wrap_window(
         &file,
         &settings(column, tab_width, true),
         inserted,
         Position { line, character },
         &borrowed,
-    );
-    edit_to_js(&edit)
+        first,
+        first + borrowed.len(),
+    )?;
+    Some(edit_to_js(&edit))
+}
+
+/// Whether typing `inserted` at `character` of `line` could wrap: the cheap
+/// check an editor runs on every keystroke, before it copies the document.
+///
+/// `character` is the insertion point in UTF-16 units, as the editor reports
+/// it. False for everything that is not a keystroke that pushes the line past
+/// the column, which is nearly every keystroke there is.
+#[wasm_bindgen]
+#[must_use]
+pub fn auto_wrap_candidate(
+    language: &str,
+    path: &str,
+    column: i32,
+    tab_width: usize,
+    inserted: &str,
+    character: usize,
+    line: &str,
+) -> bool {
+    let file = File {
+        language: language.to_string(),
+        path: path.to_string(),
+    };
+    rewrap_core::auto_wrap_candidate(
+        &file,
+        &settings(column, tab_width, true),
+        inserted,
+        character,
+        line,
+    )
 }
 
 /// Every language name, so the editor and the README can agree on the list.

@@ -230,23 +230,38 @@ fn typing_in_a_docstring_wraps_it() {
         &lines,
     );
     assert!(!edit.is_empty(), "typing in a docstring did nothing");
-    assert_eq!(edit.lines[0], "def f():");
     assert_eq!(
-        edit.lines[1], "    \"\"\"",
-        "the opening quotes are untouched"
+        (edit.start_line, edit.end_line),
+        (2, 2),
+        "only the typed line: {edit:?}"
     );
+    // The typed body line, re-flowed under the hanging indent of its "2. "
+    // item -- which is the shape the wrap command gives it.
     assert_eq!(
-        edit.lines.last().map(String::as_str),
-        Some("    \"\"\""),
-        "the closing quotes stay on their own line"
+        edit.lines,
+        vec![
+            "    2. maybe_auto_wrap has no automated",
+            "       tests at all. I checked: zero",
+            "       tests and soeafasd ",
+        ],
+        "{edit:?}"
     );
+    // The lines above and below are not in the edit at all: the quotes stay
+    // where they are, so it is still one docstring.
+    let before = ["def f():", "    \"\"\""];
+    let after = ["    \"\"\""];
+    assert_eq!(lines[..2], before);
+    assert_eq!(lines[3..], after);
+    let quotes = |text: &str| text.matches("\"\"\"").count();
     assert_eq!(
-        edit.lines.join("\n").matches("\"\"\"").count(),
+        before.iter().map(|s| quotes(s)).sum::<usize>()
+            + edit.lines.iter().map(|s| quotes(s)).sum::<usize>()
+            + after.iter().map(|s| quotes(s)).sum::<usize>(),
         2,
         "one docstring, not two"
     );
     let cursor = edit.selections.expect("cursor")[0].active;
-    let at = &edit.lines[cursor.line];
+    let at = &edit.lines[cursor.line - edit.start_line];
     assert!(
         !at.trim().starts_with("\"\"\""),
         "cursor landed on the quotes: {at:?}"

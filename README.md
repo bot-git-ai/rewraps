@@ -7,7 +7,7 @@ or Comment** from the command palette. The text is re-flowed to your column and
 the comment markers are put back.
 
 It also wraps Markdown files, plain text, and the inside of block comments,
-docstrings included.
+docstrings included. As you type past the column, it wraps the line for you.
 
 ## Credit where it is due
 
@@ -60,16 +60,41 @@ replaces the global one, so this is the whole configuration:
 out. The "Rewraps: Wrap at Column..." command does the same for one operation —
 leave the box blank and press Enter to unwrap, Escape to do nothing.
 
-When you type a word past the column, the text moves to the next line and **the
-cursor goes with it** — it ends up after the word it pushed down, not stranded at
-the end of the line that just got shorter.
+When you type a space or press Enter past the column in a comment, that line is
+wrapped and **the cursor goes with the text** -- after the space, or on the new
+line below the words that moved down. See [Auto-wrap](#auto-wrap) for exactly
+what it does and does not touch.
 
 ### Auto-wrap
 
-Auto-wrap defaults to **on**. It fires only when you type a space or press Enter
-that pushes the current line past the column — not on paste, undo, or a
-multi-cursor edit. The status bar shows whether it is on for the open file; the
-toggle command overrides the setting per file.
+Auto-wrap defaults to **on**. It fires when you type a space or press Enter at
+a point past the column -- in a comment, a docstring, or prose -- and nothing
+else: not on paste, undo or redo, a multi-cursor edit, or an auto-closing pair.
+It is meant to stay out of your way, so it follows one rule above all: **only
+the line you are typing on changes.**
+
+- A break you put in on purpose, on a line above, stays exactly where you put
+  it. Typing never re-flows lines you are not looking at.
+- The lines below only move down. Code after a comment is never touched.
+- The wrap is the one the **Wrap Selection or Comment** command would give that
+  line: a block comment's stars, a hanging indent (`#    text`), a Markdown list
+  item's or blockquote's marker all continue on the new line, so typing and the
+  command agree.
+- Text that the command leaves alone is left alone while typing too: code, a
+  trailing comment after code, a fenced block, a table, a heading, an indented
+  code sample in a doc comment.
+- The space that triggered the wrap is kept, so the next word you type is
+  separated from the last one; it is dropped only after a closing `*/`, where it
+  would be trailing whitespace.
+- Enter wraps the line it left behind even when the editor starts the next line
+  with `// ` for you, and the cursor lands after that marker.
+- A line that cannot be broken (one word longer than the column) is left as
+  typed. The wrap joins the keystroke's undo step, so one undo takes back both
+  the space and the wrap.
+
+The status bar shows whether auto-wrap is on for the open file; the toggle
+command overrides the setting per file. It is cheap: a keystroke that wraps
+nothing costs a check of that one line, not a pass over the file.
 
 ## Not the same as Rewrap
 

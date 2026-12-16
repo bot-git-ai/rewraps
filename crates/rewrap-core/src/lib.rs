@@ -16,11 +16,14 @@ mod dialects;
 mod edit;
 mod language;
 mod markdown;
+mod typing;
 mod width;
 mod wrap;
 
 pub use edit::{Edit, File, Position, Selection, Settings};
+use language::string_opener;
 pub use language::{Comment, Dialect, Kind, Language, LANGUAGES};
+pub use typing::{auto_wrap_candidate, maybe_auto_wrap, maybe_auto_wrap_window};
 
 /// One line of a block: what is emitted before the text, and the text.
 #[derive(Debug, Clone)]
@@ -54,6 +57,17 @@ pub(crate) enum Chunk {
     /// Text appended to the end of the previous output line: a closing marker
     /// that shared its line with the last line of prose.
     Suffix(String),
+}
+
+impl Chunk {
+    /// How many source lines the chunk stands for.
+    fn line_count(&self) -> usize {
+        match self {
+            Chunk::Verbatim(lines) => lines.len(),
+            Chunk::Para(para) => para.parts.len(),
+            Chunk::Suffix(_) => 0,
+        }
+    }
 }
 
 /// A paragraph: the text of one or more source lines, plus how to prefix new
@@ -180,7 +194,7 @@ fn render_chunks(chunks: &[Chunk], settings: &Settings, column: usize) -> Vec<St
 /// opened, and refusing to touch it is worse than wrapping its paragraphs. The
 /// fallback never claims a marker, so a code file of an unknown language is
 /// reproduced unchanged rather than having its code reflowed.
-fn resolve(file: &File) -> Option<&'static Language> {
+pub(crate) fn resolve(file: &File) -> Option<&'static Language> {
     Language::for_file(&file.language, &file.path)
 }
 
@@ -481,7 +495,7 @@ fn edit_from_pieces(
 }
 
 /// Lines that carry no prefix.
-fn plain(lines: &[&str]) -> Vec<Line> {
+pub(crate) fn plain(lines: &[&str]) -> Vec<Line> {
     lines.iter().map(|line| Line::new("", *line)).collect()
 }
 
@@ -492,7 +506,7 @@ fn plain(lines: &[&str]) -> Vec<Line> {
 /// line of prose grows to its blank-line-delimited paragraph; anything else --
 /// code -- stays exactly where it is, because wrapping code is not a thing this
 /// tool does.
-fn expand(file: &File, lines: &[&str], at: usize) -> (usize, usize) {
+pub(crate) fn expand(file: &File, lines: &[&str], at: usize) -> (usize, usize) {
     let line = lines[at];
     if line.trim().is_empty() {
         return (at, at + 1);
@@ -532,6 +546,27 @@ fn comment_block(language: &'static Language, lines: &[&str], at: usize) -> Opti
             Kind::Line => line_run(lines, at, &indent, comment.start),
             _ => delimited_block(lines, at, comment),
         });
+    }
+
+    // A line that opens a docstring. Its opening quotes are also its closing
+    // quotes, so the block cannot be found by looking for the closer on this
+    // line: either the string closes further along the line (a one-liner, and
+    // the line is the whole block), or it closes on a later line.
+    if let Some(comment) = language
+        .comments
+        .iter()
+        .find(|comment| comment.kind == Kind::String && string_opener(line, comment).is_some())
+    {
+        let open = string_opener(line, comment)?;
+        if line[open + comment.start.len()..].contains(comment.end) {
+            return Some((at, at));
+        }
+        let mut last = at + 1;
+        while last < lines.len() && !lines[last].contains(comment.end) {
+            last += 1;
+        }
+        // Unterminated: not a comment yet, and the parser leaves it alone.
+        return (last < lines.len()).then_some((at, last));
     }
 
     // A continuation line: ` * text` inside a block comment, or the closing
@@ -659,382 +694,15 @@ fn paragraph(lines: &[&str], at: usize) -> (usize, usize) {
 }
 
 /// The processor for a language: whole-document prose, or code with comments.
-fn process_language(language: &Language, settings: &Settings, lines: &[&str]) -> Vec<Chunk> {
+pub(crate) fn process_language(
+    language: &Language,
+    settings: &Settings,
+    lines: &[&str],
+) -> Vec<Chunk> {
     if let Some(dialect) = language.document {
         return dialects::parse_document(dialect, settings, &plain(lines));
     }
     comment::parse(language, settings, lines)
-}
-
-/// Auto-wrap: the edit that should happen when `inserted` was typed at `at`.
-///
-/// Deliberately conservative. It fires only for whitespace inserted into a line
-/// that is already past the column, which is the "I kept typing and the line
-/// grew" case. Everything else -- a paste, a deletion, a multi-cursor edit --
-/// returns an empty edit, because an automatic edit that guesses wrong fights
-/// the user's own undo history.
-#[must_use]
-pub fn maybe_auto_wrap(
-    file: &File,
-    settings: &Settings,
-    inserted: &str,
-    at: Position,
-    lines: &[&str],
-) -> Edit {
-    let column = settings.effective_column();
-    if column == 0 || inserted.is_empty() || !inserted.chars().all(char::is_whitespace) {
-        return Edit::empty();
-    }
-    // Only a single space, or a newline with its indentation, is a typing
-    // event. Anything longer is a paste.
-    let newline = inserted.starts_with('\n') || inserted.starts_with("\r\n");
-    if !newline && inserted.chars().count() > 1 {
-        return Edit::empty();
-    }
-    if at.line >= lines.len() {
-        return Edit::empty();
-    }
-    // The editor reported `at.character` in UTF-16 units; everything from here
-    // on is counted in characters, so the column is converted once, at the
-    // boundary. A column that lands inside a surrogate pair rounds down to the
-    // character carrying it -- where the editor would put the cursor too.
-    let line_chars = lines[at.line].chars().count();
-    let typed_end = if newline {
-        chars_at_utf16(lines[at.line], at.character)
-    } else {
-        chars_at_utf16(lines[at.line], at.character + crate::utf16_len(inserted)).min(line_chars)
-    };
-    let head: String = lines[at.line].chars().take(typed_end).collect();
-    if settings.width(0, &head) <= column {
-        return Edit::empty();
-    }
-
-    // The whole comment, not the line under the cursor. Re-flowing one line
-    // invents its continuation prefix from the line itself, which loses a
-    // hanging indent (`#    text` becoming `# text`) and silently changes the
-    // shape of a block. Wrapping the block lets the content processor keep the
-    // shape it was already preserving.
-    let (start, end) = expand(file, lines, at.line);
-    if start + 1 == end {
-        // One line: a line comment, a comment that opens and closes on the line,
-        // or a line of code. The single-line path can track the cursor exactly.
-        return single_line_auto_wrap(file, settings, lines, at, newline, inserted, typed_end);
-    }
-
-    // Count the text characters up to the cursor, so the position can be found
-    // again in the output. Markers are skipped: they are not text, and a wrap
-    // repeats them.
-    let language = resolve(file);
-    let offset = |line: &str| match language {
-        Some(language) if !language.is_document() => comment::content_offset(language, line),
-        _ => line.len() - line.trim_start().len(),
-    };
-    let mut seen = 0usize;
-    for (index, line) in lines.iter().enumerate().take(at.line + 1).skip(start) {
-        let from = offset(line);
-        // `typed_end` counts characters; `from` counts bytes. Both bounds are
-        // taken through char boundaries so a multi-byte character before the
-        // cursor cannot split the slice.
-        let to_chars = if index == at.line {
-            typed_end
-        } else {
-            line.chars().count()
-        };
-        let from_chars = line[..from.min(line.len())].chars().count();
-        seen += line
-            .chars()
-            .skip(from_chars)
-            .take(to_chars.saturating_sub(from_chars))
-            .filter(|c| !c.is_whitespace())
-            .count();
-    }
-
-    let selection = Selection {
-        anchor: Position {
-            line: start,
-            character: 0,
-        },
-        active: Position {
-            line: end - 1,
-            character: crate::utf16_len(lines[end - 1]),
-        },
-    };
-    let mut edit = rewrap(file, settings, &[selection], lines);
-    if edit.is_empty() {
-        return Edit::empty();
-    }
-
-    // The space that triggered the wrap is kept when it was typed at the end of
-    // the text: it separates the next word, and dropping it welds the next
-    // keystroke onto the current one.
-    // What matters is that the space was typed at the end of the line's *text*,
-    // not that the line is the last of the region: a docstring's region ends at
-    // its closing quotes, one line below the text being typed.
-    let typed_line = lines[at.line];
-    let trimmed = typed_line.trim_end().chars().count();
-    let typed_at_end = !newline
-        && typed_end >= trimmed
-        && typed_line
-            .chars()
-            .take(typed_end.min(typed_line.chars().count()))
-            .collect::<String>()
-            .ends_with(' ');
-    // The space goes on the last line of *text*: for a docstring that is the line
-    // above its closing quotes, not the quotes themselves. For a block comment
-    // that closed on the typed line it is that line, and there the space would be
-    // trailing whitespace on a finished comment, so it is dropped.
-    let mut space_at: Option<usize> = None;
-    if typed_at_end {
-        if let Some(index) = edit
-            .lines
-            .iter()
-            .rposition(|line| !line.trim().is_empty() && !is_closing_only(file, line))
-        {
-            let line = &mut edit.lines[index];
-            if ends_with_closing_marker(file, line) {
-                // Nothing to add, and nothing to point at.
-            } else {
-                if !line.ends_with(' ') {
-                    line.push(' ');
-                }
-                space_at = Some(index);
-            }
-        }
-    }
-
-    let position = if newline {
-        Position {
-            line: at.line + edit.lines.len(),
-            character: inserted.chars().skip(1).take_while(|c| *c == ' ').count(),
-        }
-    } else if let Some(index) = space_at {
-        Position {
-            line: start + index,
-            character: crate::utf16_len(&edit.lines[index]),
-        }
-    } else {
-        let found = find_text_position(language, &edit.lines, start, seen);
-        Position {
-            line: found.0,
-            character: found.1,
-        }
-    };
-    edit.selections = Some(vec![Selection {
-        anchor: position,
-        active: position,
-    }]);
-    edit
-}
-
-/// Auto-wrap when the typed line is the whole region.
-///
-/// The text is taken to be everything after the marker and the prefix put back
-/// on every line, which lets the cursor be tracked precisely through the break.
-fn single_line_auto_wrap(
-    file: &File,
-    settings: &Settings,
-    lines: &[&str],
-    at: Position,
-    newline: bool,
-    inserted: &str,
-    typed_end: usize,
-) -> Edit {
-    let line = lines[at.line];
-    let parts = resolve(file).and_then(|language| {
-        if language.is_document() {
-            Some(comment::LineParts {
-                content_start: 0,
-                content_end: line.chars().count(),
-                first: String::new(),
-                cont: String::new(),
-                suffix: String::new(),
-            })
-        } else {
-            comment::parts_for(language, lines, at.line)
-        }
-    });
-
-    let Some(parts) = parts else {
-        return fallback_auto_wrap(file, settings, lines, at, newline, inserted);
-    };
-
-    let column = settings.effective_column();
-    // `content_start`/`content_end` are byte offsets into `line`; the cursor
-    // `fill_tracked` wants is a character count. Taking the difference through
-    // `chars().count()` keeps the two units apart -- a docstring's line starts
-    // with indentation plus quotes, so the byte and character counts differ as
-    // soon as anything non-ASCII is in the text.
-    let cursor = typed_end.saturating_sub(line[..parts.content_start].chars().count());
-    let (mut out, position) = settings.fill_tracked(
-        &line[parts.content_start..parts.content_end],
-        &parts.first,
-        &parts.cont,
-        column,
-        Some(cursor),
-    );
-    // The space that triggered the wrap is kept when it was typed at the end
-    // of the text: dropping it welds the next keystroke onto the last word.
-    // `typed_end` sits past the typed space, so the check runs on the text up
-    // to it, not up to the content's old end -- the space is exactly what is
-    // beyond `content_end`.
-    let keep_space = !newline
-        && typed_end >= line[..parts.content_end].chars().count()
-        && parts.suffix.is_empty()
-        && line
-            .get(..typed_end.min(line.chars().count()))
-            .is_some_and(|text| text.ends_with(' '));
-    if keep_space {
-        if let Some(last) = out.last_mut() {
-            last.push(' ');
-        }
-    }
-    if !parts.suffix.is_empty() {
-        if let Some(last) = out.last_mut() {
-            last.push_str(&parts.suffix);
-        }
-    }
-    if out.len() == 1 && out[0] == line {
-        return Edit::empty();
-    }
-    let position = if keep_space {
-        Position {
-            line: at.line + out.len().saturating_sub(1),
-            character: out.last().map_or(0, |line| crate::utf16_len(line)),
-        }
-    } else {
-        cursor_after(&out, at.line, position, newline, inserted)
-    };
-    let mut edit = Edit::replace(at.line, at.line + 1, out);
-    edit.selections = Some(vec![Selection {
-        anchor: position,
-        active: position,
-    }]);
-    edit
-}
-
-/// The line and column of the `wanted`-th text character of `out`.
-///
-/// Same counting as the input side: skip each line's marker, count non-space
-/// characters, stop just after the one the cursor was behind.
-fn find_text_position(
-    language: Option<&'static Language>,
-    out: &[String],
-    start: usize,
-    wanted: usize,
-) -> (usize, usize) {
-    if wanted == 0 {
-        return (start, 0);
-    }
-    let mut seen = 0usize;
-    for (index, line) in out.iter().enumerate() {
-        let from = match language {
-            Some(language) if !language.is_document() => comment::content_offset(language, line),
-            _ => line.len() - line.trim_start().len(),
-        };
-        let mut units = 0usize;
-        for (at, character) in line.char_indices() {
-            if at >= from && !character.is_whitespace() {
-                seen += 1;
-                if seen == wanted {
-                    // The column the editor expects: UTF-16 units from the
-                    // start of the line, just past the character it follows.
-                    return (start + index, units + character.len_utf16());
-                }
-            }
-            units += character.len_utf16();
-        }
-    }
-    let last = out.len().saturating_sub(1);
-    (
-        start + last,
-        out.get(last).map_or(0, |line| crate::utf16_len(line)),
-    )
-}
-
-/// Whether this output line is nothing but a comment's closing marker.
-fn is_closing_only(file: &File, line: &str) -> bool {
-    let trimmed = line.trim();
-    resolve(file).is_some_and(|language| {
-        language
-            .comments
-            .iter()
-            .any(|comment| !comment.end.is_empty() && trimmed == comment.end)
-    })
-}
-
-/// Whether this output line already ends with a comment's closing marker.
-fn ends_with_closing_marker(file: &File, line: &str) -> bool {
-    let trimmed = line.trim_end();
-    resolve(file).is_some_and(|language| {
-        language
-            .comments
-            .iter()
-            .any(|comment| !comment.end.is_empty() && trimmed.ends_with(comment.end))
-    })
-}
-
-/// Where the cursor goes once the line has been wrapped.
-///
-/// For a typed space the answer is the position the fill tracked, on whichever
-/// line the word now ends. For a newline the cursor was already on the next
-/// line before the wrap ran, so it moves down by however many lines the wrap
-/// added -- ending up below the text it just pushed.
-fn cursor_after(
-    out: &[String],
-    line: usize,
-    position: Option<(usize, usize)>,
-    newline: bool,
-    inserted: &str,
-) -> Position {
-    if newline {
-        // The cursor follows the Enter onto the last line the edit made, at
-        // the end of the indent it typed -- where the next character lands.
-        let indent = inserted.chars().skip(1).take_while(|c| *c == ' ').count();
-        return Position {
-            line: line + out.len().saturating_sub(1),
-            character: indent,
-        };
-    }
-    let (offset, column) = position.unwrap_or((out.len().saturating_sub(1), 0));
-    Position {
-        line: line + offset,
-        character: column,
-    }
-}
-
-/// Auto-wrap for a line the tracked path cannot handle.
-///
-/// Wrapping the whole line as a region still fixes the overflow, which is the
-/// point of auto-wrap; the cursor is put at the end of the wrapped text rather
-/// than tracked, because the prefixes there are the block comment's decoration
-/// and not a plain marker.
-fn fallback_auto_wrap(
-    file: &File,
-    settings: &Settings,
-    lines: &[&str],
-    at: Position,
-    newline: bool,
-    inserted: &str,
-) -> Edit {
-    let selection = Selection {
-        anchor: Position {
-            line: at.line,
-            character: 0,
-        },
-        active: Position {
-            line: at.line,
-            character: lines[at.line].chars().count(),
-        },
-    };
-    let mut edit = rewrap(file, settings, &[selection], lines);
-    if !edit.is_empty() {
-        let position = cursor_after(&edit.lines, at.line, None, newline, inserted);
-        edit.selections = Some(vec![Selection {
-            anchor: position,
-            active: position,
-        }]);
-    }
-    edit
 }
 
 /// The names of every language the engine knows, for the editor to offer and
