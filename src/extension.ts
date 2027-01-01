@@ -279,7 +279,8 @@ export function activate (context: vscode.ExtensionContext): void {
       const compute = (first: number, last: number): Edit | undefined =>
         maybe_auto_wrap(
           document.languageId, document.uri.fsPath, column, tabSize,
-          change.text, at.line - first, at.character, coreLines(document, first, last), first) as unknown as Edit | undefined
+          change.text, at.line - first, at.character, coreLines(document, first, last),
+          first, document.lineCount) as unknown as Edit | undefined
       const windowed = compute(from, to)
       const edit = windowed === undefined ? compute(0, document.lineCount) : windowed
       if (!edit) return

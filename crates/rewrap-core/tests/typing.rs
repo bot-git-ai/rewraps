@@ -400,6 +400,20 @@ mod scope {
             edit.lines,
             vec!["// alpha beta gamma delta", "// epsilon zeta eta theta "]
         );
+        // The edit and the cursor are in the document's own line numbers, not
+        // the window's: an edit applied at window-relative line 100 would
+        // rewrite line 100 of the file and throw the caret there.
+        assert_eq!((edit.start_line, edit.end_line), (500, 500));
+        let caret = edit
+            .selections
+            .as_ref()
+            .and_then(|s| s.first())
+            .expect("auto-wrap places the cursor");
+        assert_eq!(
+            (caret.active.line, caret.active.character),
+            (501, "// epsilon zeta eta theta ".len()),
+            "the cursor must land on the wrapped document line"
+        );
         // A short line, or not a keystroke: no edit, and no need for more.
         assert!(maybe_auto_wrap_window(
             &file,

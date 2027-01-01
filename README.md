@@ -110,7 +110,7 @@ Where this behaves differently from Rewrap, that is a deliberate choice:
 
 ## Supported languages
 
-62 languages, each with fixtures: Ada, Batch, C, C#, C++, CMake, CSS, Clojure, Common Lisp, D, Dart, Dockerfile, Elixir, Elm, F#, Go, GraphQL, Groovy, HTML, Haskell, INI, JSON, Java, Julia, Kotlin, LaTeX, Lean, Less, Lua, MATLAB, Makefile, Markdown, OCaml, Objective-C, Octave, PHP, Perl, PlainText, PowerShell, Prolog, Protobuf, PureScript, Python, R, Ruby, Rust, reStructuredText, SCSS, SQL, Scala, Scheme, Shell, Svelte, Swift, Tcl, TOML, TypeScript, Verilog, Vue, XAML, XML, YAML.
+63 languages, each with fixtures: Ada, Batch, C, C#, C++, CMake, CSS, Clojure, Common Lisp, D, Dart, Dockerfile, Elixir, Elm, F#, Go, GraphQL, Groovy, HTML, Haskell, INI, JSON, Java, Julia, Kotlin, LaTeX, Lean, Less, Lua, MATLAB, Makefile, Markdown, OCaml, Objective-C, Octave, PHP, Perl, PlainText, PowerShell, Prolog, Protobuf, PureScript, Python, R, Ruby, Rust, reStructuredText, SCSS, SQL, Scala, Scheme, Sexp, Shell, Svelte, Swift, Tcl, TOML, TypeScript, Verilog, Vue, XAML, XML, YAML.
 
 `cargo xtask coverage` prints the table with its fixture count, and the data
 lives in [`languages/`](languages) — one JSON file per language.

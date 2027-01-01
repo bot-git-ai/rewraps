@@ -1,0 +1,30 @@
+{
+  "$schema": "./schema.json",
+  "name": "Sexp",
+  "id": "sexp",
+  "ext": [
+    ".sexp"
+  ],
+  "notes": "OCaml/OCaml-core S-expressions as Jane Street's parsexp reads them (`;` line comments, nestable `#| |#` block comments). `;;` and `;;;` are listed so the longest-marker rule keeps a doc comment's own marker on its continuation lines instead of splitting the extra `;` off as a word; in the OCaml S-expression grammar the same is true of `;` (what follows it is one comment to the end of the line). `#;` comments out the next datum, which is code rather than prose, so it is left as written.",
+  "comments": [
+    {
+      "line": ";;;",
+      "dialect": "markdown"
+    },
+    {
+      "line": ";;",
+      "dialect": "markdown"
+    },
+    {
+      "line": ";",
+      "dialect": "markdown"
+    },
+    {
+      "kind": "delimited",
+      "start": "#|",
+      "end": "|#",
+      "nesting": true,
+      "dialect": "markdown"
+    }
+  ]
+}

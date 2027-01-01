@@ -121,11 +121,13 @@ pub fn rewrap(
 /// The edit for typing `inserted` at a position, if one is warranted.
 ///
 /// `lines` is the document from line `first` on -- all of it when `first` is
-/// 0 -- and `line` is relative to it. `null` means the typed line's block ran
-/// to the edge of what was passed, so the caller should ask again with the
-/// whole document; an empty edit means there is nothing to do.
+/// 0 -- and `line` is relative to it. `document_len` is the document's whole
+/// line count, which the window cannot know by itself: the typed line's
+/// block may continue past the lines given. `null` means it ran to the edge
+/// of what was passed, so the caller should ask again with the whole
+/// document; an empty edit means there is nothing to do.
 ///
-/// Nine arguments because that is exactly what the editor has at the moment a
+/// Ten arguments because that is exactly what the editor has at the moment a
 /// character arrives, and bundling them into an object would mean allocating
 /// one on every keystroke.
 #[wasm_bindgen]
@@ -140,6 +142,7 @@ pub fn maybe_auto_wrap(
     character: usize,
     lines: js_sys::Array,
     first: usize,
+    document_len: usize,
 ) -> Option<js_sys::Object> {
     let lines = to_strings(lines);
     let borrowed: Vec<&str> = lines.iter().map(String::as_str).collect();
@@ -154,7 +157,7 @@ pub fn maybe_auto_wrap(
         Position { line, character },
         &borrowed,
         first,
-        first + borrowed.len(),
+        document_len,
     )?;
     Some(edit_to_js(&edit))
 }

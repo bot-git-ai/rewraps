@@ -1,0 +1,74 @@
+# Sexp: OCaml/OCaml-core S-expressions (Jane Street parsexp syntax).
+
+[case]
+name = a line comment wraps and repeats its marker
+language = sexp
+column = 30
+-- input
+; alpha beta gamma delta epsilon zeta
+-- output
+; alpha beta gamma delta
+; epsilon zeta
+[case]
+name = a double-semicolon comment keeps both semicolons on every line
+language = sexp
+column = 30
+-- input
+;; alpha beta gamma delta epsilon zeta
+-- output
+;; alpha beta gamma delta
+;; epsilon zeta
+[case]
+name = a triple-semicolon comment keeps all three
+language = sexp
+column = 30
+-- input
+;;; alpha beta gamma delta epsilon zeta
+-- output
+;;; alpha beta gamma delta
+;;; epsilon zeta
+[case]
+name = a block comment wraps and closes on the last line
+language = sexp
+column = 30
+-- input
+#| alpha beta gamma delta epsilon zeta |#
+-- output
+#| alpha beta gamma delta
+ epsilon zeta |#
+[case]
+name = a nested block comment wraps its text and keeps both pairs balanced
+language = sexp
+column = 30
+-- input
+#| alpha beta gamma #| delta epsilon |# zeta |#
+-- output
+#| alpha beta gamma #| delta
+ epsilon |# zeta |#
+[case]
+name = a datum commented out with #; is code and stays untouched
+language = sexp
+column = 30
+-- input
+#; (alpha beta gamma delta epsilon zeta)
+-- output
+#; (alpha beta gamma delta epsilon zeta)
+[case]
+name = sexp code is not reflowed
+language = sexp
+column = 30
+-- input
+(define (alpha beta gamma) (delta epsilon zeta))
+-- output
+(define (alpha beta gamma) (delta epsilon zeta))
+[case]
+name = a comment above a sexp datum wraps and the datum is untouched
+language = sexp
+column = 30
+-- input
+; alpha beta gamma delta epsilon zeta
+(alpha beta gamma delta epsilon zeta)
+-- output
+; alpha beta gamma delta
+; epsilon zeta
+(alpha beta gamma delta epsilon zeta)

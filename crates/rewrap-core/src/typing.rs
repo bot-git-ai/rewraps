@@ -284,6 +284,15 @@ pub fn maybe_auto_wrap_window(
         last.push_str(suffix);
     }
 
+    // Everything below names document lines: the edit is applied to the whole
+    // document, and the caller only ever passed a window of it. The relative
+    // line was needed to look the typed line up in `lines`; from here on the
+    // answer must be in the document's own coordinates.
+    let at = Position {
+        line: from + at.line,
+        ..at
+    };
+
     let position = match keystroke {
         // The cursor is already on the new line; the wrap moved that line
         // down by the lines it added, and the cursor goes with it, after the

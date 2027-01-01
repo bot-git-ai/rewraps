@@ -287,6 +287,51 @@ check('a keystroke that lands while a wrap is being applied is still typed', asy
     JSON.stringify(editor.selection.active))
 })
 
+check('typing wraps in a document line many lines down, at the line typed', async () => {
+  // Far enough down that the extension asks the engine about a window of the
+  // document rather than all of it: the answer must still name the document's
+  // own line, not the window's.
+  const filler = Array.from({length: 400}, (_, i) => `let x${i} = ${i};`)
+  const lines = [...filler, '', '// ', '', 'let done = true;']
+  const editor = makeEditor(lines, 'rust', 30)
+  const at = 401
+  editor._sel = [new vscode.Selection(at, 3, at, 3)]
+  vscode.window.activeTextEditor = editor
+  state.edits.length = 0
+  await type(editor, ['alpha beta gamma delta epsilon zeta '])
+  assert(state.edits.length === 1, `expected one wrap, got ${state.edits.length}`)
+  assert(JSON.stringify(editor.document.lines.slice(at - 1)) === JSON.stringify(
+    ['', '// alpha beta gamma delta', '// epsilon zeta ', '', 'let done = true;']),
+    `unexpected lines ${JSON.stringify(editor.document.lines.slice(at - 1))}`)
+  assert(editor.document.lines[0] === filler[0], 'the top of the document changed')
+  const caret = editor.selection.active
+  assert(caret.line === at + 1 && caret.character === '// epsilon zeta '.length,
+    `caret should be on the wrapped line: ${JSON.stringify(caret)}`)
+})
+
+check('a comment paragraph running past the window edge is wrapped from the whole document', async () => {
+  // One paragraph from line 0 to 999, with a deeper indent far below the
+  // window the extension asks about (0..351 around a cursor at line 50). The
+  // engine must see the whole block: wrapping from the window alone loses the
+  // indent the rest of the paragraph carries.
+  const lines = Array.from({length: 1000}, (_, i) => `// line ${i} alpha beta`)
+  lines[900] = '//   indented continuation'
+  lines[50] = '// '
+  const editor = makeEditor(lines, 'rust', 30)
+  editor._sel = [new vscode.Selection(50, 3, 50, 3)]
+  vscode.window.activeTextEditor = editor
+  state.edits.length = 0
+  await type(editor, ['alpha beta gamma delta epsilon zeta '])
+  assert(state.edits.length === 1, `expected one wrap, got ${state.edits.length}`)
+  // The answer is the whole paragraph's, not the truncated window's: the
+  // paragraph's continuation indent is the deepest one it uses, which lives
+  // at line 900 -- outside the window.
+  assert(editor.document.lines[50] === '//   alpha beta gamma delta',
+    JSON.stringify(editor.document.lines.slice(50, 53)))
+  assert(editor.document.lines[51] === '//   epsilon zeta ',
+    JSON.stringify(editor.document.lines.slice(50, 53)))
+})
+
 ;(async () => {
   activate()
   let failures = 0
