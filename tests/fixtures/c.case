@@ -57,3 +57,49 @@ column = 20
  * lines here
  *
  */
+[case]
+name = code after a closing marker on the same line survives the wrap
+language = c
+column = 30
+-- input
+/* alpha beta gamma delta epsilon zeta */ int x = 1;
+-- output
+/* alpha beta gamma delta
+ * epsilon zeta */ int x = 1;
+[case]
+name = code after a short block comment is left exactly as written
+language = c
+column = 30
+-- input
+/* a */ int x = 1;
+-- output
+/* a */ int x = 1;
+[case]
+name = code after an empty block comment is left exactly as written
+language = c
+column = 30
+-- input
+/* */ int x = 1;
+-- output
+/* */ int x = 1;
+[case]
+name = an empty block comment does not glue its closing marker onto the line above
+language = c
+column = 30
+-- input
+int a;
+/* */
+int b;
+-- output
+int a;
+/* */
+int b;
+[case]
+name = code after a multi-line closing marker survives
+language = c
+column = 30
+-- input
+/* alpha beta
+   gamma delta */ int x = 1;
+-- output
+/* alpha beta gamma delta */ int x = 1;

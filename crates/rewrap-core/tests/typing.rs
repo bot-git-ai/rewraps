@@ -311,6 +311,21 @@ mod scope {
         assert!(after.last().unwrap().trim_end().ends_with("*/"));
     }
 
+    /// Code after the closing marker on the typed line survives the wrap:
+    /// reflowing the comment must not eat what was written after it.
+    #[test]
+    fn code_after_a_closing_marker_on_the_typed_line_survives() {
+        let line = " * alpha beta gamma delta epsilon zeta */ int x = 1;";
+        let lines = ["/**", line];
+        let edit = wrap("typescript", "x.ts", 30, " ", cursor(1, 40), &lines);
+        assert!(!edit.is_empty(), "typing on the closing line did nothing");
+        assert_eq!((edit.start_line, edit.end_line), (1, 1));
+        assert_eq!(
+            edit.lines,
+            vec![" * alpha beta gamma delta", " * epsilon zeta */ int x = 1;"]
+        );
+    }
+
     /// A block far longer than the window an editor passes is still found
     /// when the whole document is given: the typed line takes its prefix
     /// from the run it is in, whether that run is three lines or seven

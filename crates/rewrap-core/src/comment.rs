@@ -192,6 +192,7 @@ fn delimited(
     let mut first = true;
     let mut closed_on_own_line = false;
     let mut written_close = String::new();
+    let mut tail = String::new();
     let mut closed = false;
 
     while i < lines.len() {
@@ -216,6 +217,11 @@ fn delimited(
                 if depth == 0 {
                     segment_end = at;
                     closed = true;
+                    // Code written after the closing marker on the same line --
+                    // `/* note */ x = 1;`, `#| asd |# (something)` -- is part of
+                    // the line and must come back unchanged; reflowing the
+                    // comment may only move the text inside it.
+                    tail = text[at + comment.end.len()..].trim_end().to_string();
                     closed_on_own_line = text[..at].trim().is_empty();
                     if closed_on_own_line {
                         // The closing marker is re-emitted with the indentation it
@@ -271,6 +277,18 @@ fn delimited(
         i = lines.len();
     }
 
+    // A block comment with nothing between its markers -- `/* */`, `/** */` --
+    // has no text to reflow. Falling through would leave only a closing marker
+    // with no line to attach it to (there is no paragraph above it in this
+    // block), which dropped the marker and, on a line carrying code after it,
+    // the code with it. The line is reproduced as written instead.
+    if bodies.is_empty() {
+        return (
+            vec![Chunk::Verbatim(vec![lines[start].trim_end().to_string()])],
+            i,
+        );
+    }
+
     // Continuation lines take the prefix the body was written with. The first
     // body line is the one after the opening marker; with none, the language's
     // decoration character is the best guess there is.
@@ -302,9 +320,9 @@ fn delimited(
             } else {
                 written_close
             };
-            chunks.push(Chunk::Verbatim(vec![close]));
+            chunks.push(Chunk::Verbatim(vec![format!("{close}{tail}")]));
         } else {
-            chunks.push(Chunk::Suffix(format!(" {}", comment.end)));
+            chunks.push(Chunk::Suffix(format!(" {}{}", comment.end, tail)));
         }
     }
     (chunks, i)
@@ -415,6 +433,9 @@ fn string_block(
     let mut bodies = vec![first_line];
     let mut i = start + 1;
     let mut closed = false;
+    // Code written after the closing quotes on the same line -- `""" + tail` --
+    // comes back unchanged; only the string's own text is reflowed.
+    let mut tail = String::new();
     while i < lines.len() {
         let line = lines[i];
         let relative = line.strip_prefix(indent.as_str()).unwrap_or(line);
@@ -422,6 +443,7 @@ fn string_block(
             if !relative[..close].trim().is_empty() {
                 bodies.push(Line::new(String::new(), &relative[..close]));
             }
+            tail = relative[close + comment.end.len()..].trim_end().to_string();
             closed = true;
             i += 1;
             break;
@@ -462,7 +484,10 @@ fn string_block(
     }) {
         para.cont.clone_from(&indent);
     }
-    chunks.push(Chunk::Verbatim(vec![format!("{indent}{}", comment.end)]));
+    chunks.push(Chunk::Verbatim(vec![format!(
+        "{indent}{}{tail}",
+        comment.end
+    )]));
     Some((chunks, i))
 }
 

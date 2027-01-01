@@ -72,3 +72,20 @@ column = 30
 ; alpha beta gamma delta
 ; epsilon zeta
 (alpha beta gamma delta epsilon zeta)
+[case]
+name = code after a sexp block comment survives the wrap
+language = sexp
+column = 30
+-- input
+#| alpha beta gamma delta epsilon zeta |# (something zxc)
+-- output
+#| alpha beta gamma delta
+ epsilon zeta |# (something zxc)
+[case]
+name = a short sexp block comment keeps the code after it
+language = sexp
+column = 30
+-- input
+#| asd |# (something zxc)
+-- output
+#| asd |# (something zxc)

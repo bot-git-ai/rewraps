@@ -94,3 +94,14 @@ def f():
     .. note::
        alpha beta gamma delta epsilon zeta eta theta iota
     """
+[case]
+name = code after a docstring's closing quotes survives
+language = python
+column = 40
+-- input
+    """alpha beta gamma delta epsilon zeta
+    omega""" + tail
+-- output
+    """alpha beta gamma delta epsilon
+    zeta omega
+    """ + tail
